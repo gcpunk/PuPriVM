@@ -36,8 +36,11 @@ type VM struct {
 	Blocks    map[int64]Block // 代码标记块
 	PreBlocks map[int64]Block // 上一帧的代码标记块
 
-	PrivacyMem  *PrivacyMemory  // 隐私内存，用于存储隐私数据，不暴露给验证者，只能直接输入 zkVM
-	IsolatedMem *IsolatedMemory // 隔离内存，用于存储程序不可访问内容，如 report 等
+	PrivacyMem    *PrivacyMemory // 隐私内存，用于存储隐私数据，不暴露给验证者，只能直接输入 zkVM
+	PrePrivacyMem *PrivacyMemory
+
+	IsolatedMem    *IsolatedMemory // 隔离内存，用于存储程序不可访问内容，如 report 等
+	PreIsolatedMem *IsolatedMemory
 
 	Traces map[int64]TraceStep // 执行轨迹, vm.Traces[vm.Lines]
 
@@ -120,14 +123,10 @@ func (vm *VM) Run() (error, []TokPos) {
 
 		if vm.TraceMode {
 			vm.PreMem = vm.Mem.copy()
+			vm.PrePrivacyMem = vm.PrivacyMem.copy()
+			vm.PreIsolatedMem = vm.IsolatedMem.copy()
 			vm.PreVars = vm.copyVars()
 			vm.PreBlocks = vm.copyBlocks()
-		}
-
-		// 检查是否最后一行了
-		if vm.PC == int64(len(vm.Codes)-1) {
-			// 创建输出
-			// todo
 		}
 
 		// 先检查 Arg Type, Content, IsSurface 数量匹配
@@ -1277,7 +1276,7 @@ func (vm *VM) Run() (error, []TokPos) {
 			}
 
 			// 运行函数
-			result, err := vm.Env.CallRS(funName, ini, inb)
+			result, err := vm.Env.CallRS(funName, ini, inb, int8(funCallIdx))
 			if err != nil {
 				return &ErrCallFunctionFailed{
 					FunName:  funName,
@@ -1302,6 +1301,7 @@ func (vm *VM) Run() (error, []TokPos) {
 					Detailed: fmt.Sprintf("Failed to parse pv file: %v", err),
 				}, []TokPos{sourcePosCall}
 			}
+
 			// 加载到内存中
 			// 公共输出（第一次 commit）
 			pubOutsFroCall := parseRes.FirstCommit
@@ -1348,7 +1348,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				}
 			}
 			// 隐私输出（加密）(第二次 commit)
-			// TODO I64?
+			// 全部是 []byte
 			encOutsFroCall := parseRes.SecondCommit
 			for i, ct := range encOutsFroCall.EncryptedItems {
 				varNameThis := fmt.Sprintf("__internal_%s_%d_priv_out_%d", funName, funCallIdx, i)
@@ -1361,8 +1361,9 @@ func (vm *VM) Run() (error, []TokPos) {
 					}, []TokPos{sourcePosCall}
 				}
 			}
+
 			// 验证结果承诺（ISO）(第三次 commit)
-			// TODO I64?
+			// 全部是 []byte
 			exprOutsFroCall := parseRes.ThirdCommit
 			for i, val := range exprOutsFroCall.HashValues {
 				varNameThis := fmt.Sprintf("__internal_%s_%d_expr_%d", funName, funCallIdx, i)
@@ -1382,8 +1383,9 @@ func (vm *VM) Run() (error, []TokPos) {
 				return &ErrReadFileFailed{
 					Path:     result.RpPath,
 					Detailed: fmt.Sprintf("Failed to read report file: %v", err),
-				}, []TokenPos{sourcePosCall}
+				}, []TokPos{sourcePosCall}
 			}
+
 			// 载入
 			varNameThis := fmt.Sprintf("__internal_%s_%d_report", funName, funCallIdx)
 			ptr := vm.allocVar(varNameThis, ISOLATED_STACK, int64(len(reportContent)))
@@ -1395,7 +1397,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				return &ErrReadFileFailed{
 					Path:     result.PfPath,
 					Detailed: fmt.Sprintf("Failed to read proof file: %v", err),
-				}, []TokenPos{sourcePosCall}
+				}, []TokPos{sourcePosCall}
 			}
 			// 载入
 			varNameThis = fmt.Sprintf("__internal_%s_%d_proof", funName, funCallIdx)
@@ -1408,7 +1410,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				return &ErrReadFileFailed{
 					Path:     result.VkeyPath,
 					Detailed: fmt.Sprintf("Failed to read vkey file: %v", err),
-				}, []TokenPos{sourcePosCall}
+				}, []TokPos{sourcePosCall}
 			}
 			// 载入
 			varNameThis = fmt.Sprintf("__internal_%s_%d_vkey", funName, funCallIdx)
@@ -1434,10 +1436,18 @@ func (vm *VM) Run() (error, []TokPos) {
 
 		if vm.TraceMode {
 			// generate trace step
-			traceStep := vm.Mem.getDiff(vm.PreMem)
-			traceStep.VarsChanges = vm.getVarsDiff()
-			traceStep.BlocksChanges = vm.getBlocksDiff()
-			vm.Traces[vm.Lines] = traceStep
+			varChange := vm.getVarsDiff()
+			blockChange := vm.getBlocksDiff()
+
+			// todo: notice priv and iso diff necessary?
+			ts := TraceStep{
+				Pub:           new(vm.Mem.getDiff(vm.PreMem)),
+				Priv:          new(vm.PrivacyMem.getDiff(vm.PrePrivacyMem)),
+				Iso:           new(vm.IsolatedMem.getDiff(vm.PreIsolatedMem)),
+				VarsChanges:   varChange,
+				BlocksChanges: blockChange,
+			}
+			vm.Traces[vm.Lines] = ts
 		}
 	}
 	return nil, []TokPos{}

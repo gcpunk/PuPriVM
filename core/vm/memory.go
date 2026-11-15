@@ -62,12 +62,18 @@ func NewPrivacyMemoryObj() *PrivacyMemory {
 
 func NewIsolationMemoryObj() *IsolatedMemory {
 	return &IsolatedMemory{
+		Stack: make(map[int64]struct {
+			Detail  int64
+			Counter int8
+		}),
 		Heap: make(map[int64]struct {
 			Detail  []byte
 			Counter int8
 		}),
 	}
 }
+
+// ==================== PubMemory ====================
 
 func (m *PubMemory) allocStack() Ptr {
 	addr := nextPubStackAddr
@@ -148,7 +154,10 @@ func (m *PubMemory) free(p Ptr) {
 }
 
 func (m *PubMemory) copy() *PubMemory {
-	var newMem *PubMemory
+	newMem := &PubMemory{
+		Stack: make(map[int64]int64, len(m.Stack)),
+		Heap:  make(map[int64][]byte, len(m.Heap)),
+	}
 
 	for addr, val := range m.Stack {
 		newMem.Stack[addr] = val
@@ -159,7 +168,7 @@ func (m *PubMemory) copy() *PubMemory {
 	return newMem
 }
 
-func (m *PubMemory) getDiff(oldMem *PubMemory) TraceStep {
+func (m *PubMemory) getDiff(oldMem *PubMemory) PubMemoryDiff {
 	var stackChanges []StackDiff
 	var heapChanges []HeapDiff
 	for addr, pre := range oldMem.Stack {
@@ -189,13 +198,13 @@ func (m *PubMemory) getDiff(oldMem *PubMemory) TraceStep {
 		}
 	}
 
-	return TraceStep{
+	return PubMemoryDiff{
 		StackChanges: stackChanges,
 		HeapChanges:  heapChanges,
 	}
 }
 
-func (m *PubMemory) applyDiff(diff TraceStep) {
+func (m *PubMemory) applyDiff(diff PubMemoryDiff) {
 	for _, stackDiff := range diff.StackChanges {
 		if stackDiff.Now != stackDiff.Pre {
 			m.Stack[stackDiff.Addr] = stackDiff.Now
@@ -206,8 +215,9 @@ func (m *PubMemory) applyDiff(diff TraceStep) {
 			m.Heap[heapDiff.Addr] = heapDiff.Now
 		}
 	}
-	return
 }
+
+// ==================== PrivacyMemory ====================
 
 func (m *PrivacyMemory) allocStack() Ptr {
 	addr := nextPrivStackAddr
@@ -220,7 +230,7 @@ func (m *PrivacyMemory) allocStack() Ptr {
 }
 
 func (m *PrivacyMemory) allocHeap(size int64) Ptr {
-	addr := nextPubHeapAddr
+	addr := nextPrivHeapAddr
 	nextPrivHeapAddr++
 	m.Heap[addr] = struct {
 		Detail  []byte
@@ -290,6 +300,27 @@ func (m *PrivacyMemory) writeHeap(data []byte, ptr Ptr) bool {
 	return true
 }
 
+func (m *PrivacyMemory) copy() *PrivacyMemory {
+	newMem := &PrivacyMemory{
+		Stack: make(map[int64]struct {
+			Detail  int64
+			Counter int8
+		}, len(m.Stack)),
+		Heap: make(map[int64]struct {
+			Detail  []byte
+			Counter int8
+		}, len(m.Heap)),
+	}
+
+	for addr, val := range m.Stack {
+		newMem.Stack[addr] = val
+	}
+	for addr, val := range m.Heap {
+		newMem.Heap[addr] = val
+	}
+	return newMem
+}
+
 func (m *PrivacyMemory) free(p Ptr) {
 	switch p.Kind {
 	case PRIV_STACK:
@@ -300,6 +331,67 @@ func (m *PrivacyMemory) free(p Ptr) {
 		panic("unimplemented ptr kind")
 	}
 }
+
+func (m *PrivacyMemory) getDiff(oldMem *PrivacyMemory) CounterMemoryDiff {
+	var stackChanges []CounterStackDiff
+	var heapChanges []CounterHeapDiff
+
+	for addr, pre := range oldMem.Stack {
+		now, ok := m.Stack[addr]
+		if !ok {
+			continue
+		}
+		if pre.Detail != now.Detail || pre.Counter != now.Counter {
+			stackChanges = append(stackChanges, CounterStackDiff{
+				Addr:   addr,
+				Pre:    pre.Detail,
+				Now:    now.Detail,
+				PreCnt: pre.Counter,
+				NowCnt: now.Counter,
+			})
+		}
+	}
+	for addr, pre := range oldMem.Heap {
+		now, ok := m.Heap[addr]
+		if !ok {
+			continue
+		}
+		if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
+			heapChanges = append(heapChanges, CounterHeapDiff{
+				Addr:   addr,
+				Pre:    pre.Detail,
+				Now:    now.Detail,
+				PreCnt: pre.Counter,
+				NowCnt: now.Counter,
+			})
+		}
+	}
+
+	return CounterMemoryDiff{
+		StackChanges: stackChanges,
+		HeapChanges:  heapChanges,
+	}
+}
+
+func (m *PrivacyMemory) applyDiff(diff CounterMemoryDiff) {
+	// 注意：不能像 PubMemory 那样用 Now != Pre 做跳过判断，
+	// 因为 Counter 从 0 变为 1 时 Detail 可能不变，跳过会导致
+	// "只允许写一次" 的约束在回放时失效。
+	for _, d := range diff.StackChanges {
+		m.Stack[d.Addr] = struct {
+			Detail  int64
+			Counter int8
+		}{Detail: d.Now, Counter: d.NowCnt}
+	}
+	for _, d := range diff.HeapChanges {
+		m.Heap[d.Addr] = struct {
+			Detail  []byte
+			Counter int8
+		}{Detail: d.Now, Counter: d.NowCnt}
+	}
+}
+
+// ==================== IsolatedMemory ====================
 
 func (m *IsolatedMemory) allocStack() Ptr {
 	addr := nextIsoStackAddr
@@ -321,12 +413,12 @@ func (m *IsolatedMemory) allocHeap(size int64) Ptr {
 		Detail  []byte
 		Counter int8
 	}{Detail: make([]byte, size), Counter: 0}
-	return Ptr{Kind: ISOLATED_STACK, Pointer: addr}
+	return Ptr{Kind: ISOLATED_HEAP, Pointer: addr}
 }
 
 // readHeapOnlyForReplay func OnlyForReplay !!!
 func (m *IsolatedMemory) readHeapOnlyForReplay(ptr Ptr) ([]byte, bool) {
-	if ptr.Kind != ISOLATED_STACK {
+	if ptr.Kind != ISOLATED_HEAP {
 		return nil, false
 	}
 
@@ -343,7 +435,7 @@ func (m *IsolatedMemory) readHeapOnlyForReplay(ptr Ptr) ([]byte, bool) {
 }
 
 func (m *IsolatedMemory) writeHeap(data []byte, ptr Ptr) bool {
-	if ptr.Kind != ISOLATED_STACK {
+	if ptr.Kind != ISOLATED_HEAP {
 		return false
 	}
 	_, ok := m.Heap[ptr.Pointer]
@@ -362,7 +454,7 @@ func (m *IsolatedMemory) writeHeap(data []byte, ptr Ptr) bool {
 
 // readStackOnlyForReplay func OnlyForReplay !!!
 func (m *IsolatedMemory) readStackOnlyForReplay(ptr Ptr) (int64, bool) {
-	if ptr.Kind != ISOLATED_HEAP {
+	if ptr.Kind != ISOLATED_STACK {
 		return 0, false
 	}
 
@@ -379,7 +471,7 @@ func (m *IsolatedMemory) readStackOnlyForReplay(ptr Ptr) (int64, bool) {
 }
 
 func (m *IsolatedMemory) writeStack(data int64, ptr Ptr) bool {
-	if ptr.Kind != ISOLATED_HEAP {
+	if ptr.Kind != ISOLATED_STACK {
 		return false
 	}
 	_, ok := m.Stack[ptr.Pointer]
@@ -394,4 +486,82 @@ func (m *IsolatedMemory) writeStack(data int64, ptr Ptr) bool {
 		Counter int8
 	}{Detail: data, Counter: 1}
 	return true
+}
+
+func (m *IsolatedMemory) copy() *IsolatedMemory {
+	newMem := &IsolatedMemory{
+		Stack: make(map[int64]struct {
+			Detail  int64
+			Counter int8
+		}, len(m.Stack)),
+		Heap: make(map[int64]struct {
+			Detail  []byte
+			Counter int8
+		}, len(m.Heap)),
+	}
+
+	for addr, val := range m.Stack {
+		newMem.Stack[addr] = val
+	}
+	for addr, val := range m.Heap {
+		newMem.Heap[addr] = val
+	}
+	return newMem
+}
+
+func (m *IsolatedMemory) getDiff(oldMem *IsolatedMemory) CounterMemoryDiff {
+	var stackChanges []CounterStackDiff
+	var heapChanges []CounterHeapDiff
+
+	for addr, pre := range oldMem.Stack {
+		now, ok := m.Stack[addr]
+		if !ok {
+			continue
+		}
+		if pre.Detail != now.Detail || pre.Counter != now.Counter {
+			stackChanges = append(stackChanges, CounterStackDiff{
+				Addr:   addr,
+				Pre:    pre.Detail,
+				Now:    now.Detail,
+				PreCnt: pre.Counter,
+				NowCnt: now.Counter,
+			})
+		}
+	}
+	for addr, pre := range oldMem.Heap {
+		now, ok := m.Heap[addr]
+		if !ok {
+			continue
+		}
+		if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
+			heapChanges = append(heapChanges, CounterHeapDiff{
+				Addr:   addr,
+				Pre:    pre.Detail,
+				Now:    now.Detail,
+				PreCnt: pre.Counter,
+				NowCnt: now.Counter,
+			})
+		}
+	}
+
+	return CounterMemoryDiff{
+		StackChanges: stackChanges,
+		HeapChanges:  heapChanges,
+	}
+}
+
+func (m *IsolatedMemory) applyDiff(diff CounterMemoryDiff) {
+	// 同 PrivacyMemory：必须无条件下写入，Counter 的变化不能被跳过。
+	for _, d := range diff.StackChanges {
+		m.Stack[d.Addr] = struct {
+			Detail  int64
+			Counter int8
+		}{Detail: d.Now, Counter: d.NowCnt}
+	}
+	for _, d := range diff.HeapChanges {
+		m.Heap[d.Addr] = struct {
+			Detail  []byte
+			Counter int8
+		}{Detail: d.Now, Counter: d.NowCnt}
+	}
 }

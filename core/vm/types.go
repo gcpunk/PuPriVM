@@ -166,24 +166,76 @@ type Block struct {
 	EndPC   int64
 }
 
+// ==================== 内存差异类型 ====================
+
+// StackDiff 记录 PubMemory 栈的一次变化。
 type StackDiff struct {
 	Addr int64 // 栈地址
 	Pre  int64 // 变化前的值
 	Now  int64 // 变化后的值
 }
 
+// HeapDiff 记录 PubMemory 堆的一次变化。
 type HeapDiff struct {
 	Addr int64  // 堆地址
 	Pre  []byte // 变化前的数据
 	Now  []byte // 变化后的数据
 }
 
+// CounterStackDiff 记录 PrivacyMemory / IsolatedMemory 栈的一次变化。
+// 相比 StackDiff 额外携带 Counter，因为 Counter 是"只允许更新一次"
+// 语义的一部分，回放时必须原样恢复。
+type CounterStackDiff struct {
+	Addr   int64
+	Pre    int64
+	Now    int64
+	PreCnt int8
+	NowCnt int8
+}
+
+// CounterHeapDiff 记录 PrivacyMemory / IsolatedMemory 堆的一次变化。
+type CounterHeapDiff struct {
+	Addr   int64
+	Pre    []byte
+	Now    []byte
+	PreCnt int8
+	NowCnt int8
+}
+
+// PubMemoryDiff 是 PubMemory 在单步执行中的完整差异。
+type PubMemoryDiff struct {
+	StackChanges []StackDiff
+	HeapChanges  []HeapDiff
+}
+
+// CounterMemoryDiff 是 PrivacyMemory / IsolatedMemory 在单步执行中的完整差异。
+type CounterMemoryDiff struct {
+	StackChanges []CounterStackDiff
+	HeapChanges  []CounterHeapDiff
+}
+
+// ==================== 单步差异快照 ====================
+
+// TraceStep 是单步执行的完整差异快照，可同时容纳三种内存的改动，
+// 以及变量、Block 等跨内存元信息。为 nil 表示该内存本步无改动。
 type TraceStep struct {
-	StackChanges  []StackDiff
-	HeapChanges   []HeapDiff
+	Pub           *PubMemoryDiff
+	Priv          *CounterMemoryDiff
+	Iso           *CounterMemoryDiff
 	VarsChanges   []VarsDiff
 	BlocksChanges []BlocksDiff
 }
+
+// IsEmpty 判断本次 step 是否没有任何改动。
+func (t *TraceStep) IsEmpty() bool {
+	emptyPub := t.Pub == nil || (len(t.Pub.StackChanges) == 0 && len(t.Pub.HeapChanges) == 0)
+	emptyPriv := t.Priv == nil || (len(t.Priv.StackChanges) == 0 && len(t.Priv.HeapChanges) == 0)
+	emptyIso := t.Iso == nil || (len(t.Iso.StackChanges) == 0 && len(t.Iso.HeapChanges) == 0)
+	return emptyPub && emptyPriv && emptyIso &&
+		len(t.VarsChanges) == 0 && len(t.BlocksChanges) == 0
+}
+
+// ==================== 变量 / Block 差异 ====================
 
 type VarsDiff struct {
 	Name string

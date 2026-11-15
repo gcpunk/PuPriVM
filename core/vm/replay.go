@@ -4,22 +4,23 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 )
 
 func NewReplayVM(
-	code []Instruction,
-	originPos map[int64]map[int64]TokenPos,
+	code []Code,
+	debugMode bool,
+	traceMode bool,
 	env *Environment,
 	pubIn PublicInput,
 	privIn PrivateInput,
 	privInExpr []PrivateInputExpr,
-	traces map[int64]TraceStep,
-	isolationMem *IsolatedMemory,
 ) *VM {
 	return &VM{
-		Code:        code,
-		OriginPos:   originPos,
-		TraceMode:   true,
+		Codes:       code,
+		DebugMode:   debugMode,
+		TraceMode:   traceMode,
 		Env:         env,
 		PubIn:       pubIn,
 		PrivIn:      privIn,
@@ -27,32 +28,29 @@ func NewReplayVM(
 		PC:          0,
 		Lines:       0,
 		Mem:         NewMemoryObj(),
+		PreMem:      NewMemoryObj(),
 		Vars:        make(map[string]Ptr),
+		PreVars:     make(map[string]Ptr),
 		Blocks:      make(map[int64]Block),
-		IsolatedMem: isolationMem,
-		Traces:      traces,
+		PreBlocks:   make(map[int64]Block),
+		PrivacyMem:  NewPrivacyMemoryObj(),
+		IsolatedMem: NewIsolationMemoryObj(),
+		Traces:      make(map[int64]TraceStep),
 	}
 }
 
 // Replay 回放 VM 执行轨迹, 需要一个新 VM 实例和一个新内存状态, 返回不一致错误类型和错误位置
-func (vm *VM) Replay() (error, []TokenPos) {
+func (vm *VM) Replay() (error, []TokPos) {
 	if !vm.TraceMode {
-		return nil, []TokenPos{}
+		return nil, []TokPos{}
 	}
 
-	// 同步内存状态
-	vm.Mem.applyDiff(vm.Traces[vm.Lines])
+	// todo: notice priv and iso diff necessary?
 
-	// 同步变量状态
-	vm.applyVarsDiff(vm.Traces[vm.Lines].VarsChanges)
+	for vm.PC < int64(len(vm.Codes)) {
+		ins := vm.Codes[vm.PC]
 
-	// 同步块状态
-	vm.applyBlocksDiff(vm.Traces[vm.Lines].BlocksChanges)
-
-	for vm.PC < int64(len(vm.Code)) {
-		ins := vm.Code[vm.PC]
-
-		switch ins.Op {
+		switch ins.OpCode.Code {
 		case OP_READ:
 			// todo：复杂度原因暂时禁用 RW 操作
 
@@ -72,208 +70,649 @@ func (vm *VM) Replay() (error, []TokenPos) {
 			vm.Lines++
 
 		case OP_OUTPUT:
-			// 公共输出由重放计算逻辑保证，隐私输出由 zkp 保证，这里需要确认上一步（还没有output的line）的输出变量和写入的是否一样
+			// 公共输出由重放计算逻辑保证，隐私输出由 zkp 保证
+			// 这里需要确认上一步（还没有output的line）的输出变量和写入的是否一样
 
-			for i, varName := range ins.ArgIdentifier[1:] {
-				// 判断是否为 surface
-				if isSurfaceInt64(varName) {
-					sourcePos := vm.OriginPos[vm.PC][int64(i+1)]
-					return &ErrExecShouldFoundItUnmatchMemType{VarName: varName, Got: "surface int64", Expect: "PubStack or PubHeap (Pub: int64 or bytes)"}, []TokenPos{sourcePos}
-				}
-				if isSurfaceBytes(varName) {
-					sourcePos := vm.OriginPos[vm.PC][int64(i+1)]
-					return &ErrExecShouldFoundItUnmatchMemType{VarName: varName, Got: "surface bytes", Expect: "PubStack or PubHeap (Pub: int64 or bytes)"}, []TokenPos{sourcePos}
-				}
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
-				// 判断是否为 Priv 和 Isolation Memory
-				if vm.Vars[varName].Kind == PRIV_STACK || vm.Vars[varName].Kind == PRIV_HEAP || vm.Vars[varName].Kind == ISOLATED_STACK || vm.Vars[varName].Kind == ISOLATED_HEAP {
-					sourcePos := vm.OriginPos[vm.PC][int64(i+1)]
-					return &ErrExecShouldFoundItUnmatchMemType{VarName: varName, Got: "Priv or Isolation", Expect: "PubStack or PubHeap (Pub: int64 or bytes)"}, []TokenPos{sourcePos}
-				}
+			for idx, origVar := range ins.ArgContent {
+				nicknameVar := fmt.Sprintf("%v%d", INTERNAL_PUB_VAR_OUT_SIGN, idx)
+				memType := ins.ArgType[idx].Type
 
-				// 获取重定向后的名称，以及原始指针
-				varNameThis := fmt.Sprintf("__internal_pub_out_%d", i)
-				ptrOfOrig := vm.Vars[varName]
-
-				// 读取写入的 IsolationMem 对比上一帧内存对应变量 eq
-				switch ptrOfOrig.Kind {
-				case PUB_STACK:
-					contentFromIsolationMem, ok := vm.IsolatedMem.readStackOnlyForReplay(vm.Vars[varNameThis])
+				switch memType {
+				case PUB_I64:
+					// 获取实际输出
+					ptr := vm.Vars[nicknameVar]
+					actualCont, ok := vm.IsolatedMem.readStackOnlyForReplay(ptr)
 					if !ok {
-						sourcePos := vm.OriginPos[vm.PC][int64(i+1)]
-						return &ErrIsolationMemInaccessible{VarName: varNameThis}, []TokenPos{sourcePos}
+						return &ErrIsolationMemInaccessible{VarName: nicknameVar}, []TokPos{ins.ArgContent[idx].TokenPos}
 					}
 
-				}
+					// 获取预期输出,这里还是上一行的内存
+					origCont, ok := vm.getInt64VarPub(origVar.ArgContent)
+					if !ok {
+						return &ErrPublicMemInaccessible{VarName: origVar.ArgContent}, []TokPos{ins.ArgContent[idx].TokenPos}
+					}
 
+					if actualCont != origCont {
+						return &ErrActualAndOriginOutputMismatchedI64{
+							OrigVarName:      origVar.ArgContent,
+							ActualOutVarName: nicknameVar,
+							OrigVal:          origCont,
+							ActualVal:        actualCont,
+						}, []TokPos{ins.ArgContent[idx].TokenPos}
+					}
+				case PUB_BYTES:
+					// 获取实际输出
+					ptr := vm.Vars[nicknameVar]
+					actualCont, ok := vm.IsolatedMem.readHeapOnlyForReplay(ptr)
+					if !ok {
+						return &ErrIsolationMemInaccessible{VarName: nicknameVar}, []TokPos{ins.ArgContent[idx].TokenPos}
+					}
+
+					// 获取预期输出,这里还是上一行的内存
+					origCont, ok := vm.getBytesVarPub(origVar.ArgContent)
+					if !ok {
+						return &ErrPublicMemInaccessible{VarName: origVar.ArgContent}, []TokPos{ins.ArgContent[idx].TokenPos}
+					}
+
+					if bytes.Equal(origCont, actualCont) {
+						return &ErrActualAndOriginOutputMismatchedBytes{
+							OrigVarName:      origVar.ArgContent,
+							ActualOutVarName: nicknameVar,
+							OrigVal:          origCont,
+							ActualVal:        actualCont,
+						}, []TokPos{ins.ArgContent[idx].TokenPos}
+					}
+				case PRIV_I64:
+					// 不可返回（若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
+					return &ErrOutputIsPrivMem{
+						VarName:   origVar.ArgContent,
+						ReturnIdx: idx,
+					}, []TokPos{origVar.TokenPos}
+				case PRIV_BYTES:
+					// 不可返回（若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
+					return &ErrOutputIsPrivMem{
+						VarName:   origVar.ArgContent,
+						ReturnIdx: idx,
+					}, []TokPos{origVar.TokenPos}
+				case ISO_I64:
+					// 作为返回类型，在返回内存中，不能返回自身（若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
+					return &ErrOutputIsIsoMem{
+						VarName:   origVar.ArgContent,
+						ReturnIdx: idx,
+					}, []TokPos{origVar.TokenPos}
+				case ISO_BYTES:
+					// 作为返回类型，在返回内存中，不能返回自身（若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
+					return &ErrOutputIsIsoMem{
+						VarName:   origVar.ArgContent,
+						ReturnIdx: idx,
+					}, []TokPos{origVar.TokenPos}
+				default:
+					return &ErrUnsupportedMemType{MemType: PtrKind(memType)}, []TokPos{origVar.TokenPos}
+				}
 			}
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
 
 			vm.PC++
 			vm.Lines++
 
 		case OP_ALLOC:
 			// 纯内存变更, 不处理
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
 			vm.PC++
+			vm.Lines++
 
 		case OP_UPDATE:
 			// 纯内存变更, 不处理
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
 			vm.PC++
+			vm.Lines++
 
 		case OP_DROP:
 			// 纯内存变更, 不处理
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
 			vm.PC++
+			vm.Lines++
 
 		case OP_ADD:
 			// replay add
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "add")
-			if err != nil {
-				return err
-			}
-			sum := aNum + bNum
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
 
-			vm.PC++
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
+			}
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			res = aNum + bNum
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
 			// verify that replay res and given res are the same
-			givenSum, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取和是合法的
-			if err != nil {
-				return err
+			resVarName := ins.ArgContent[2].ArgContent
+			givenSum, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
+			if givenSum != res {
+				return &ErrArithmetic{Operation: "add", Err: errors.New("add result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
-			if givenSum != sum {
-				return &ErrArithmetic{Operation: "add", Err: errors.New("add result not match")}
-			}
+
+			vm.PC++
+			vm.Lines++
 
 		case OP_SUB:
 			// replay sub
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "sub")
-			if err != nil {
-				return err
-			}
-			sub := aNum - bNum
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
 
-			vm.PC++
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
+			}
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			res = aNum - bNum
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
 			// verify that replay res and given res are the same
-			givenSub, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取差是合法的
-			if err != nil {
-				return err
+			resVarName := ins.ArgContent[2].ArgContent
+			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
+			if givenRes != res {
+				return &ErrArithmetic{Operation: "sub", Err: errors.New("sub result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
-			if givenSub != sub {
-				return &ErrArithmetic{Operation: "sub", Err: errors.New("sub result not match")}
-			}
+
+			vm.PC++
+			vm.Lines++
 
 		case OP_MUL:
 			// replay mul
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "mul")
-			if err != nil {
-				return err
-			}
-			mul := aNum * bNum
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
 
-			vm.PC++
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
+			}
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			res = aNum * bNum
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
 			// verify that replay res and given res are the same
-			givenMul, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取积是合法的
-			if err != nil {
-				return err
+			resVarName := ins.ArgContent[2].ArgContent
+			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
+			if givenRes != res {
+				return &ErrArithmetic{Operation: "mul", Err: errors.New("mul result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
-			if givenMul != mul {
-				return &ErrArithmetic{Operation: "mul", Err: errors.New("mul result not match")}
-			}
+
+			vm.PC++
+			vm.Lines++
 
 		case OP_DIV:
 			// replay div
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "div")
-			if err != nil {
-				return err
-			}
-			div := aNum / bNum
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
 
-			vm.PC++
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
+			}
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			res = aNum / bNum
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
 			// verify that replay res and given res are the same
-			givenDiv, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取商是合法的
-			if err != nil {
-				return err
+			resVarName := ins.ArgContent[2].ArgContent
+			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
+			if givenRes != res {
+				return &ErrArithmetic{Operation: "div", Err: errors.New("div result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
-			if givenDiv != div {
-				return &ErrArithmetic{Operation: "div", Err: errors.New("div result not match")}
-			}
+
+			vm.PC++
+			vm.Lines++
 
 		case OP_EQ_INT:
 			// replay eq int
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "eq_int")
-			if err != nil {
-				return err
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
+
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
 			}
-			eqIntBool := aNum == bNum
-			var eqInt int64
-			if eqIntBool {
-				eqInt = 1
-			} else {
-				eqInt = 0
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			resBool := aNum == bNum
+			switch resBool {
+			case true:
+				res = 1
+			case false:
+				res = 0
+			}
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
+			// verify that replay res and given res are the same
+			resVarName := ins.ArgContent[2].ArgContent
+			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
+			if !ok {
+				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++
-
-			// verify that replay res and given res are the same
-			givenInt, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取是否相等是合法的
-			if err != nil {
-				return err
-			}
-			if givenInt != eqInt {
-				return &ErrArithmetic{Operation: "eq_int", Err: errors.New("eq_int result not match")}
-			}
+			vm.Lines++
 
 		case OP_EQ_BYTES:
 			// replay eq bytes
-			aBytes, bBytes, err := vm.extractBytesForEq(ins)
-			if err != nil {
-				return err
+			var aBytes, bBytes []byte
+			var res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
+
+			// 先提取 a
+			aBytes, err, errPos, ok = vm.extractArithmeticTokenBytes(ins, 0)
+			if !ok {
+				return err, errPos
 			}
-			var boolean int64
-			if bytes.Equal(aBytes, bBytes) {
-				boolean = 1
-			} else {
-				boolean = 0
+
+			// 再提取 b
+			bBytes, err, errPos, ok = vm.extractArithmeticTokenBytes(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			resBool := bytes.Equal(aBytes, bBytes)
+			switch resBool {
+			case true:
+				res = 1
+			case false:
+				res = 0
+			}
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
+			// verify that replay res and given res are the same
+			resVarName := ins.ArgContent[2].ArgContent
+			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
+			if !ok {
+				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++
-
-			// verify that replay res and given res are the same
-			givenBoolean, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取是否相等是合法的
-			if err != nil {
-				return err
-			}
-			if givenBoolean != boolean {
-				return &ErrArithmetic{Operation: "eq_bytes", Err: errors.New("eq_bytes result not match")}
-			}
+			vm.Lines++
 
 		case OP_LARGE_INT:
 			// replay large int
-			aNum, bNum, err := vm.arithmeticPrepare(ins, "large_int")
-			if err != nil {
-				return err
+			var aNum, bNum, res int64
+			var err error
+			var errPos []TokPos
+			var ok bool
+
+			// 先提取 a
+			aNum, err, errPos, ok = vm.extractArithmeticToken(ins, 0)
+			if !ok {
+				return err, errPos
 			}
-			var boolean int64
-			if aNum > bNum {
-				boolean = 1
-			} else {
-				boolean = 0
+
+			// 再提取 b
+			bNum, err, errPos, ok = vm.extractArithmeticToken(ins, 1)
+			if !ok {
+				return err, errPos
+			}
+
+			resBool := aNum == bNum
+			switch resBool {
+			case true:
+				res = 1
+			case false:
+				res = 0
+			}
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
+			// verify that replay res and given res are the same
+			resVarName := ins.ArgContent[2].ArgContent
+			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
+			if !ok {
+				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++
-
-			// verify that replay res and given res are the same
-			givenBoolean, err := vm.getInt64Arg(ins.ArgIdentifier[2]) // 已经进入下一行了，所以这里获取是否大于是合法的
-			if err != nil {
-				return err
-			}
-			if givenBoolean != boolean {
-				return &ErrArithmetic{Operation: "large_int", Err: errors.New("large_int result not match")}
-			}
+			vm.Lines++
 
 		case OP_JMP:
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
 
+			labelSign := ins.ArgContent[0].ArgContentInt64IfSurface
+
+			tgtBlock, ok := vm.Blocks[labelSign]
+			if !ok {
+				return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+			if &tgtBlock.BeginPC == nil {
+				return &ErrBlockLabelInvalid{
+					Label:  labelSign,
+					Reason: "begin pc ptr is nil",
+				}, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+			if &tgtBlock.EndPC == nil {
+				return &ErrBlockNotClosed{
+						Label: labelSign,
+					}, []TokPos{
+						ins.ArgContent[0].TokenPos,
+					}
+			}
+			if tgtBlock.EndPC < tgtBlock.BeginPC {
+				// （若编译期无误，这里永远不会到达）
+				return &ErrBlockLabelInvalid{
+					Label:  labelSign,
+					Reason: "end pc even comes before begin pc, this should be found in compiling",
+				}, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+
+			vm.PC = tgtBlock.BeginPC
+			vm.Lines++
+
+		case OP_IF:
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
+			var condition bool
+			rawConditionType := ins.ArgType[0].Type
+			switch rawConditionType {
+			case PUB_I64:
+				switch ins.IsArgSurface[0].IsSurface {
+				case true:
+					conditionInt64 := ins.ArgContent[0].ArgContentInt64IfSurface
+					switch conditionInt64 {
+					case 0:
+						condition = false
+					case 1:
+						condition = true
+					default:
+						return &ErrIfConditionIsNotBoolInt64{Get: conditionInt64}, []TokPos{ins.ArgContent[0].TokenPos}
+					}
+				case false:
+					conditionVarName := ins.ArgContent[0].ArgContent
+					conditionInt64, ok := vm.getInt64VarPub(conditionVarName)
+					if !ok {
+						return &ErrVarNotFound{Name: conditionVarName}, []TokPos{ins.ArgContent[0].TokenPos}
+					}
+					switch conditionInt64 {
+					case 0:
+						condition = false
+					case 1:
+						condition = true
+					default:
+						return &ErrIfConditionIsNotBoolInt64{Get: conditionInt64}, []TokPos{ins.ArgContent[0].TokenPos}
+					}
+				}
+			case PUB_BYTES:
+				return &ErrTypeMismatch{Expected: "PUB_I64", Got: "PUB_BYTES"}, []TokPos{ins.ArgType[0].TokenPos}
+			case PRIV_I64:
+				return &ErrTypeMismatch{Expected: "PUB_I64", Got: "PRIV_I64"}, []TokPos{ins.ArgType[0].TokenPos}
+			case PRIV_BYTES:
+				return &ErrTypeMismatch{Expected: "PUB_I64", Got: "PRIV_BYTES"}, []TokPos{ins.ArgType[0].TokenPos}
+			case ISO_I64:
+				return &ErrTypeMismatch{Expected: "PUB_I64", Got: "ISO_I64"}, []TokPos{ins.ArgType[0].TokenPos}
+			case ISO_BYTES:
+				return &ErrTypeMismatch{Expected: "PUB_I64", Got: "ISO_BYTES"}, []TokPos{ins.ArgType[0].TokenPos}
+			default:
+				return &ErrUnsupportedMemType{MemType: PtrKind(rawConditionType)}, []TokPos{ins.ArgType[0].TokenPos}
+			}
+
+			switch condition {
+			case false:
+				// false, 跳过 label
+				vm.PC++
+				vm.Lines++
+			case true:
+				labelSign := ins.ArgContent[1].ArgContentInt64IfSurface
+
+				tgtBlock, ok := vm.Blocks[labelSign]
+				if !ok {
+					return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
+				}
+				if &tgtBlock.BeginPC == nil {
+					return &ErrBlockLabelInvalid{
+						Label:  labelSign,
+						Reason: "begin pc ptr is nil",
+					}, []TokPos{ins.ArgContent[0].TokenPos}
+				}
+				if &tgtBlock.EndPC == nil {
+					return &ErrBlockNotClosed{
+							Label: labelSign,
+						}, []TokPos{
+							ins.ArgContent[0].TokenPos,
+						}
+				}
+				if tgtBlock.EndPC < tgtBlock.BeginPC {
+					// （若编译期无误，这里永远不会到达）
+					return &ErrBlockLabelInvalid{
+						Label:  labelSign,
+						Reason: "end pc even comes before begin pc, this should be found in compiling",
+					}, []TokPos{ins.ArgContent[0].TokenPos}
+				}
+
+				vm.PC = tgtBlock.BeginPC
+				vm.Lines++
+			}
+		case OP_BEGIN:
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+
+			beginPC := vm.PC - 1
+			var endPC int64
+			labelSign := ins.ArgContent[0].ArgContentInt64IfSurface
+			isEndExists := false
+
+			for nowPC, nowIns := range vm.Codes[beginPC:] {
+				switch nowIns.OpCode.Code {
+				case OP_END:
+					// 遇到 end, 检查 label
+					if nowIns.ArgContent[0].ArgContentInt64IfSurface != labelSign {
+						// 不是当前 label 的 end
+						continue
+					}
+					// 是当前 label 的 end,记录
+					isEndExists = true
+					endPC = int64(nowPC) - 1
+					break
+				default:
+					// 这也意味着不能嵌套 block
+					continue
+				}
+			}
+
+			if !isEndExists {
+				// do not found end
+				return &ErrBlockNotClosed{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+
+			// 存在，记录
+			block := Block{
+				BeginPC: beginPC,
+				EndPC:   endPC,
+			}
+
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			ranBlock := vm.Blocks[labelSign]
+
+			if ranBlock != block {
+				return &ErrBlockRecordMismatched{
+					Ran:       ranBlock,
+					Actual:    block,
+					LabelSign: labelSign,
+				}, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+
+			vm.PC = endPC + 2 // 跳过 block body 和 end，到达 end 后一条指令
+			vm.Lines++
+
+		case OP_END:
+			// 理论上不可能到达这个位置
+			// 因为已经在 OP_BEGIN 处理
+			return &ErrUnexpectedEnd{Label: ins.ArgContent[0].ArgContentInt64IfSurface}, []TokPos{ins.ArgContent[0].TokenPos}
+
+		case OP_CALL_RS:
+			// 此处个数不定，为了简化，出错位置统一定位在 call... 关键字
+			sourcePosCall := ins.OpCode.TokenPos
+
+			// 匹配 "__internal_数字" 在字符串末尾, 这是编译器用于判定统一函数调用次数
+			re := regexp.MustCompile(`__internal_(\d+)$`)
+			matches := re.FindStringSubmatch(string(ins.ArgContent[0].ArgContentBytesIfSurface))
+
+			if len(matches) < 2 {
+				// 没有匹配到，返回原字符串和错误
+				return &ErrFuncNameInvalid{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
+			}
+
+			// 提取数字
+			funCallIdx, err := strconv.Atoi(matches[1])
+			if err != nil {
+				return &ErrFuncNameInvalid{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
+			}
+
+			// 删除后缀，返回剩余部分
+			funName := re.ReplaceAllString(string(ins.ArgContent[0].ArgContentBytesIfSurface), "")
+
+			err = vm.Env.VerifyRS(funName, int8(funCallIdx))
+			if err != nil {
+				return &ErrVerifyRS{
+						FunName: funName,
+						Idx:     int8(funCallIdx),
+						Err:     err,
+					}, []TokPos{
+						sourcePosCall,
+					}
+			}
+
+			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
+			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
+			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
+			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+
+			vm.PC++
+			vm.Lines++
+		case OP_CALL_C:
+			// todo 忽略
+			vm.PC++
+			vm.Lines++
+
+		case OP_CALL_CPP:
+			// todo 忽略
+			vm.PC++
+			vm.Lines++
+
+		default:
+			return &ErrUnknownOpcode{Opcode: int(ins.OpCode.Code)}, []TokPos{ins.OpCode.TokenPos}
 		}
 	}
+
+	return nil, []TokPos{}
 }

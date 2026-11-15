@@ -5,6 +5,8 @@ import (
 	"axe-cr/core/config"
 	"axe-cr/core/execute"
 	"errors"
+	"fmt"
+	"path/filepath"
 )
 
 type Environment struct {
@@ -14,9 +16,14 @@ type Environment struct {
 	ReadBytes  func(dataPosOnChain []byte) ([]byte, error)
 	WriteInt64 func(dataPosOnChain []byte, data int64) error
 	WriteBytes func(dataPosOnChain []byte, data []byte) error
-	CallRS     func(funName string, ini map[int]int64, inb map[int][]byte) (*execute.RsSp1Result, error)
-	CallC      func(funName string, input [][]byte) ([][]byte, error)
-	CallCpp    func(funName string, input [][]byte) ([][]byte, error)
+	CallRS     func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) (*execute.RsSp1Result, error)
+	CallC      func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) ([][]byte, error)
+	CallCpp    func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) ([][]byte, error)
+
+	// replay area
+	VerifyRS  func(funName string, idx int8) error
+	VerifyC   func(funName string, idx int8) error
+	VerifyCpp func(funName string, idx int8) error
 
 	// todo 验证者函数区域（无法解密，只能根据提供是 hash sum 来比较）
 	// Input 验证哈希 proof 和哈希链上比较
@@ -56,19 +63,38 @@ func NewEnvironment(
 		return bridge.WriteBytes(dataPosOnChain, data)
 	}
 
-	e.CallRS = func(funName string, ini map[int]int64, inb map[int][]byte) (*execute.RsSp1Result, error) {
+	e.CallRS = func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) (*execute.RsSp1Result, error) {
 		tv := funcs[funName].TargetVerify
-		res, err := bridge.CallRS(exeDir, workDir, funName, tv, ini, inb, mode)
+		wkdir := filepath.Join(workDir, "function", fmt.Sprintf("%v_%v", funName, idx))
+		res, err := bridge.CallRS(exeDir, wkdir, funName, tv, ini, inb, mode)
 		if err != nil {
 			return nil, err
 		}
 		return res, nil
 	}
-	e.CallC = func(funName string, input [][]byte) ([][]byte, error) {
+	e.CallC = func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) ([][]byte, error) {
 		return nil, errors.New("coming soon")
 	}
-	e.CallCpp = func(funName string, input [][]byte) ([][]byte, error) {
+	e.CallCpp = func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) ([][]byte, error) {
 		return nil, errors.New("coming soon")
+	}
+
+	e.VerifyRS = func(funName string, idx int8) error {
+		tv := funcs[funName].TargetVerify
+
+		// rust verify program load ranDir for proof.bin, won't analyze higher file dir tree organization
+		ranDir := filepath.Join(workDir, "function", fmt.Sprintf("%v_%v", funName, idx))
+		err := bridge.VerifyRS(exeDir, ranDir, funName, tv)
+		if err != nil {
+			return err
+		}
+		return nil
+	}
+	e.VerifyC = func(funName string, idx int8) error {
+		return errors.New("coming soon")
+	}
+	e.VerifyCpp = func(funName string, idx int8) error {
+		return errors.New("coming soon")
 	}
 	return e
 }
