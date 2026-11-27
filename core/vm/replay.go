@@ -45,10 +45,35 @@ func (vm *VM) Replay() (error, []TokPos) {
 		return nil, []TokPos{}
 	}
 
+	if initial, ok := vm.Traces[0]; ok {
+		if initial.Pub == nil || initial.Priv == nil || initial.Iso == nil {
+			return fmt.Errorf("incomplete initial trace step"), []TokPos{}
+		}
+		vm.Mem.applyDiff(*initial.Pub)
+		vm.PrivacyMem.applyDiff(*initial.Priv)
+		vm.IsolatedMem.applyDiff(*initial.Iso)
+		vm.applyVarsDiff(initial.VarsChanges)
+		vm.applyBlocksDiff(initial.BlocksChanges)
+		vm.inputsLoaded = true
+	} else if err, positions := vm.loadInputs(); err != nil {
+		return err, positions
+	}
+
 	// todo: notice priv and iso diff necessary?
 
 	for vm.PC < int64(len(vm.Codes)) {
 		ins := vm.Codes[vm.PC]
+		if err, positions := validateInstruction(ins); err != nil {
+			return err, positions
+		}
+		traceIndex := vm.Lines + 1
+		trace, ok := vm.Traces[traceIndex]
+		if !ok {
+			return fmt.Errorf("missing trace step %d", traceIndex), []TokPos{ins.OpCode.TokenPos}
+		}
+		if trace.Pub == nil || trace.Priv == nil || trace.Iso == nil {
+			return fmt.Errorf("incomplete trace step %d", traceIndex), []TokPos{ins.OpCode.TokenPos}
+		}
 
 		switch ins.OpCode.Code {
 		case OP_READ:
@@ -73,10 +98,13 @@ func (vm *VM) Replay() (error, []TokPos) {
 			// 公共输出由重放计算逻辑保证，隐私输出由 zkp 保证
 			// 这里需要确认上一步（还没有output的line）的输出变量和写入的是否一样
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
+
+			// output 放在 iso，此处不是应该先不同步吗？
+			vm.IsolatedMem.applyDiff(*trace.Iso)
 
 			for idx, origVar := range ins.ArgContent {
 				nicknameVar := fmt.Sprintf("%v%d", INTERNAL_PUB_VAR_OUT_SIGN, idx)
@@ -119,7 +147,7 @@ func (vm *VM) Replay() (error, []TokPos) {
 						return &ErrPublicMemInaccessible{VarName: origVar.ArgContent}, []TokPos{ins.ArgContent[idx].TokenPos}
 					}
 
-					if bytes.Equal(origCont, actualCont) {
+					if !bytes.Equal(origCont, actualCont) {
 						return &ErrActualAndOriginOutputMismatchedBytes{
 							OrigVarName:      origVar.ArgContent,
 							ActualOutVarName: nicknameVar,
@@ -156,19 +184,17 @@ func (vm *VM) Replay() (error, []TokPos) {
 				}
 			}
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-
 			vm.PC++
 			vm.Lines++
 
 		case OP_ALLOC:
 			// 纯内存变更, 不处理
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			vm.PC++
 			vm.Lines++
@@ -176,11 +202,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 		case OP_UPDATE:
 			// 纯内存变更, 不处理
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			vm.PC++
 			vm.Lines++
@@ -188,11 +214,14 @@ func (vm *VM) Replay() (error, []TokPos) {
 		case OP_DROP:
 			// 纯内存变更, 不处理
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			if err := vm.dropVar(ins.ArgContent[0].ArgContent); err != nil {
+				return err, []TokPos{ins.ArgContent[0].TokenPos}
+			}
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			vm.PC++
 			vm.Lines++
@@ -218,16 +247,16 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			res = aNum + bNum
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
 			givenSum, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
-			if givenSum != res {
+			if !ok || givenSum != res {
 				return &ErrArithmetic{Operation: "add", Err: errors.New("add result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
@@ -255,16 +284,16 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			res = aNum - bNum
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
 			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
-			if givenRes != res {
+			if !ok || givenRes != res {
 				return &ErrArithmetic{Operation: "sub", Err: errors.New("sub result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
@@ -292,16 +321,16 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			res = aNum * bNum
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
 			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
-			if givenRes != res {
+			if !ok || givenRes != res {
 				return &ErrArithmetic{Operation: "mul", Err: errors.New("mul result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
@@ -327,18 +356,21 @@ func (vm *VM) Replay() (error, []TokPos) {
 				return err, errPos
 			}
 
+			if bNum == 0 {
+				return &ErrArithmetic{Operation: "div", Err: errors.New("division by zero")}, errPos
+			}
 			res = aNum / bNum
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
 			givenRes, ok := vm.getInt64VarPub(resVarName) // 已经进入下一行内存了，所以这里获取和是合法的
-			if givenRes != res {
+			if !ok || givenRes != res {
 				return &ErrArithmetic{Operation: "div", Err: errors.New("div result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
@@ -372,11 +404,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 				res = 0
 			}
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
@@ -416,11 +448,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 				res = 0
 			}
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
@@ -451,7 +483,7 @@ func (vm *VM) Replay() (error, []TokPos) {
 				return err, errPos
 			}
 
-			resBool := aNum == bNum
+			resBool := aNum > bNum
 			switch resBool {
 			case true:
 				res = 1
@@ -459,11 +491,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 				res = 0
 			}
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
@@ -476,11 +508,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 			vm.Lines++
 
 		case OP_JMP:
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			labelSign := ins.ArgContent[0].ArgContentInt64IfSurface
 
@@ -513,11 +545,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 			vm.Lines++
 
 		case OP_IF:
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			var condition bool
 			rawConditionType := ins.ArgType[0].Type
@@ -600,19 +632,26 @@ func (vm *VM) Replay() (error, []TokPos) {
 				vm.Lines++
 			}
 		case OP_BEGIN:
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
 
 			beginPC := vm.PC - 1
+			if beginPC < 0 {
+				return fmt.Errorf("BEGIN at pc %d has no preceding block entry", vm.PC), []TokPos{ins.OpCode.TokenPos}
+			}
 			var endPC int64
 			labelSign := ins.ArgContent[0].ArgContentInt64IfSurface
 			isEndExists := false
 
+		searchEnd:
 			for nowPC, nowIns := range vm.Codes[beginPC:] {
 				switch nowIns.OpCode.Code {
 				case OP_END:
+					if len(nowIns.ArgContent) == 0 {
+						return fmt.Errorf("END at pc %d has no label", beginPC+int64(nowPC)), []TokPos{nowIns.OpCode.TokenPos}
+					}
 					// 遇到 end, 检查 label
 					if nowIns.ArgContent[0].ArgContentInt64IfSurface != labelSign {
 						// 不是当前 label 的 end
@@ -621,7 +660,7 @@ func (vm *VM) Replay() (error, []TokPos) {
 					// 是当前 label 的 end,记录
 					isEndExists = true
 					endPC = int64(nowPC) - 1
-					break
+					break searchEnd
 				default:
 					// 这也意味着不能嵌套 block
 					continue
@@ -639,7 +678,7 @@ func (vm *VM) Replay() (error, []TokPos) {
 				EndPC:   endPC,
 			}
 
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 			ranBlock := vm.Blocks[labelSign]
 
 			if ranBlock != block {
@@ -691,11 +730,11 @@ func (vm *VM) Replay() (error, []TokPos) {
 					}
 			}
 
-			vm.PrePrivacyMem.applyDiff(*vm.Traces[vm.PC].Priv)
-			vm.PreMem.applyDiff(*vm.Traces[vm.PC].Pub)
-			vm.PreIsolatedMem.applyDiff(*vm.Traces[vm.PC].Iso)
-			vm.applyVarsDiff(vm.Traces[vm.PC].VarsChanges)
-			vm.applyBlocksDiff(vm.Traces[vm.PC].BlocksChanges)
+			vm.PrivacyMem.applyDiff(*trace.Priv)
+			vm.Mem.applyDiff(*trace.Pub)
+			vm.IsolatedMem.applyDiff(*trace.Iso)
+			vm.applyVarsDiff(trace.VarsChanges)
+			vm.applyBlocksDiff(trace.BlocksChanges)
 
 			vm.PC++
 			vm.Lines++

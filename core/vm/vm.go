@@ -3,6 +3,7 @@ package vm
 import (
 	"axe-cr/core/utils"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -44,6 +45,7 @@ type VM struct {
 
 	Traces map[int64]TraceStep // 执行轨迹, vm.Traces[vm.Lines]
 
+	inputsLoaded bool
 }
 
 // NewExecuteVM 创建一个 VM，初始化内存与变量表
@@ -78,40 +80,124 @@ func NewExecuteVM(
 	}
 }
 
-func (vm *VM) Run() (error, []TokPos) {
+func (vm *VM) loadInputs() (error, []TokPos) {
+	if vm.inputsLoaded {
+		return nil, nil
+	}
+
 	// 将输入映射到内存
 
 	// 处理公共输入 Bytes
 	for i, pubIn := range vm.PubIn.Bytes {
 		name := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
 		_ = vm.allocVar(name, PUB_HEAP, int64(len(pubIn)))
-		vm.updateVarBySurfaceBytesPub(name, pubIn)
+		if !vm.updateVarBySurfaceBytesPub(name, pubIn) {
+			return &ErrUpdateVarBySurfaceBytes{VarName: name, Surface: pubIn}, nil
+		}
 	}
 	// 处理公共输入 int64
 	for i, pubIn := range vm.PubIn.Int64 {
 		name := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
 		_ = vm.allocVar(name, PUB_STACK, 0)
-		vm.updateVarBySurfaceInt64Pub(name, pubIn)
+		if !vm.updateVarBySurfaceInt64Pub(name, pubIn) {
+			return &ErrUpdateVarBySurfaceInt64{VarName: name, Surface: pubIn}, nil
+		}
 	}
 
 	// 处理隐私输入 Bytes
 	for i, privIn := range vm.PrivIn.Bytes {
 		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
 		_ = vm.allocVar(name, PRIV_HEAP, int64(len(privIn)))
-		vm.updateVarBySurfaceBytesPriv(name, privIn)
+		if !vm.updateVarBySurfaceBytesPriv(name, privIn) {
+			return &ErrUpdateVarBySurfaceBytes{VarName: name, Surface: privIn}, nil
+		}
 	}
 	// 处理隐私输入 int64
 	for i, privIn := range vm.PrivIn.Int64 {
 		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
 		_ = vm.allocVar(name, PRIV_STACK, 0)
-		vm.updateVarBySurfaceInt64Priv(name, privIn)
+		if !vm.updateVarBySurfaceInt64Priv(name, privIn) {
+			return &ErrUpdateVarBySurfaceInt64{VarName: name, Surface: privIn}, nil
+		}
 	}
 
 	// 处理隐私输入内存表示（同时表示公共+隐私）
 	for i, privIn := range vm.PrivInExpr {
 		name := fmt.Sprintf("%s%d", INTERNAL_EXPR_SIGN, i)
 		_ = vm.allocVar(name, PRIV_HEAP, 32)
-		vm.updateVarBySurfaceBytesPub(name, privIn.HashSum[:])
+		if !vm.updateVarBySurfaceBytesPriv(name, privIn.HashSum[:]) {
+			return &ErrUpdateVarBySurfaceBytes{VarName: name, Surface: privIn.HashSum[:]}, nil
+		}
+	}
+	vm.inputsLoaded = true
+	return nil, nil
+}
+
+func validateInstruction(ins Code) (error, []TokPos) {
+	if len(ins.ArgType) != len(ins.ArgContent) {
+		var positions []TokPos
+		for _, arg := range ins.ArgType {
+			positions = append(positions, arg.TokenPos)
+		}
+		for _, arg := range ins.ArgContent {
+			positions = append(positions, arg.TokenPos)
+		}
+		return &ErrTypeContentLenMismatch{
+			ArgTypeHave: len(ins.ArgType),
+			ArgContHave: len(ins.ArgContent),
+		}, positions
+	}
+	if len(ins.ArgType) != len(ins.IsArgSurface) {
+		var positions []TokPos
+		for _, arg := range ins.ArgType {
+			positions = append(positions, arg.TokenPos)
+		}
+		for _, arg := range ins.IsArgSurface {
+			positions = append(positions, arg.TokenPos)
+		}
+		return &ErrTypeIsSurfaceLenMismatch{
+			ArgTypeHave:      len(ins.ArgType),
+			ArgIsSurfaceHave: len(ins.IsArgSurface),
+		}, positions
+	}
+
+	required := 0
+	switch ins.OpCode.Code {
+	case OP_ALLOC, OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_EQ_INT, OP_EQ_BYTES, OP_LARGE_INT:
+		required = 3
+	case OP_UPDATE, OP_IF:
+		required = 2
+	case OP_DROP, OP_JMP, OP_BEGIN, OP_END, OP_CALL_RS:
+		required = 1
+	}
+	if len(ins.ArgContent) < required {
+		return fmt.Errorf("opcode %d requires at least %d arguments, got %d", ins.OpCode.Code, required, len(ins.ArgContent)), []TokPos{ins.OpCode.TokenPos}
+	}
+	if ins.OpCode.Code == OP_ALLOC {
+		memType := PtrKind(ins.ArgContent[1].ArgContentInt64IfSurface)
+		size := ins.ArgContent[2].ArgContentInt64IfSurface
+		if memType > ISOLATED_HEAP {
+			return &ErrUnsupportedMemType{MemType: memType}, []TokPos{ins.ArgContent[1].TokenPos}
+		}
+		if (memType == PUB_HEAP || memType == PRIV_HEAP || memType == ISOLATED_HEAP) && size < 0 {
+			return fmt.Errorf("negative heap allocation size: %d", size), []TokPos{ins.ArgContent[2].TokenPos}
+		}
+	}
+	return nil, nil
+}
+
+func (vm *VM) Run() (error, []TokPos) {
+	if err, positions := vm.loadInputs(); err != nil {
+		return err, positions
+	}
+	if vm.TraceMode {
+		vm.Traces[0] = TraceStep{
+			Pub:           new(vm.Mem.getDiff(NewMemoryObj())),
+			Priv:          new(vm.PrivacyMem.getDiff(NewPrivacyMemoryObj())),
+			Iso:           new(vm.IsolatedMem.getDiff(NewIsolationMemoryObj())),
+			VarsChanges:   vm.getVarsDiff(),
+			BlocksChanges: vm.getBlocksDiff(),
+		}
 	}
 
 	for vm.PC < int64(len(vm.Codes)) {
@@ -129,35 +215,8 @@ func (vm *VM) Run() (error, []TokPos) {
 			vm.PreBlocks = vm.copyBlocks()
 		}
 
-		// 先检查 Arg Type, Content, IsSurface 数量匹配
-		lenArgTypeAsBaseLine := len(ins.ArgType)
-		lenArgCont := len(ins.ArgContent)
-		if lenArgTypeAsBaseLine != lenArgCont {
-			var errTokPos []TokPos
-			for _, tokPos := range ins.ArgType {
-				errTokPos = append(errTokPos, tokPos.TokenPos)
-			}
-			for _, tokPos := range ins.ArgContent {
-				errTokPos = append(errTokPos, tokPos.TokenPos)
-			}
-			return &ErrTypeContentLenMismatch{
-				ArgTypeHave: lenArgTypeAsBaseLine,
-				ArgContHave: lenArgCont,
-			}, errTokPos
-		}
-		lenArgIsSurface := len(ins.IsArgSurface)
-		if lenArgTypeAsBaseLine != lenArgIsSurface {
-			var errTokPos []TokPos
-			for _, tokPos := range ins.ArgType {
-				errTokPos = append(errTokPos, tokPos.TokenPos)
-			}
-			for _, tokPos := range ins.IsArgSurface {
-				errTokPos = append(errTokPos, tokPos.TokenPos)
-			}
-			return &ErrTypeIsSurfaceLenMismatch{
-				ArgTypeHave:      lenArgTypeAsBaseLine,
-				ArgIsSurfaceHave: lenArgIsSurface,
-			}, errTokPos
+		if err, positions := validateInstruction(ins); err != nil {
+			return err, positions
 		}
 
 		// todo : fmt 和 types 由 compiler 保证
@@ -417,7 +476,7 @@ func (vm *VM) Run() (error, []TokPos) {
 
 				ArgContent
 					varname _> 变量名称
-					mem_type -> 内存类型（PubStack, PrivStack, PubHeap, PrivHeap, IsolatedStack, IsolatedStack)
+					mem_type -> 内存类型（PUB_I64, PUB_BYTES)
 					size -> 分配内存大小 (如果为 heap）
 
 				Code{
@@ -803,6 +862,9 @@ func (vm *VM) Run() (error, []TokPos) {
 				return err, errPos
 			}
 
+			if bNum == 0 {
+				return &ErrArithmetic{Operation: "div", Err: errors.New("division by zero")}, errPos
+			}
 			res = aNum / bNum
 
 			resVarName := ins.ArgContent[2].ArgContent
@@ -951,7 +1013,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				return err, errPos
 			}
 
-			resBool := aNum == bNum
+			resBool := aNum > bNum
 			switch resBool {
 			case true:
 				res = 1
@@ -1137,13 +1199,20 @@ func (vm *VM) Run() (error, []TokPos) {
 			*/
 
 			beginPC := vm.PC - 1
+			if beginPC < 0 {
+				return fmt.Errorf("BEGIN at pc %d has no preceding block entry", vm.PC), []TokPos{ins.OpCode.TokenPos}
+			}
 			var endPC int64
 			labelSign := ins.ArgContent[0].ArgContentInt64IfSurface
 			isEndExists := false
 
+		searchEnd:
 			for nowPC, nowIns := range vm.Codes[beginPC:] {
 				switch nowIns.OpCode.Code {
 				case OP_END:
+					if len(nowIns.ArgContent) == 0 {
+						return fmt.Errorf("END at pc %d has no label", beginPC+int64(nowPC)), []TokPos{nowIns.OpCode.TokenPos}
+					}
 					// 遇到 end, 检查 label
 					if nowIns.ArgContent[0].ArgContentInt64IfSurface != labelSign {
 						// 不是当前 label 的 end
@@ -1152,7 +1221,7 @@ func (vm *VM) Run() (error, []TokPos) {
 					// 是当前 label 的 end,记录
 					isEndExists = true
 					endPC = int64(nowPC) - 1
-					break
+					break searchEnd
 				default:
 					// 这也意味着不能嵌套 block
 					continue
@@ -1211,6 +1280,9 @@ func (vm *VM) Run() (error, []TokPos) {
 
 			// 匹配 "__internal_数字" 在字符串末尾, 这是编译器用于判定统一函数调用次数
 			re := regexp.MustCompile(`__internal_(\d+)$`)
+			if len(ins.ArgContent) == 0 {
+				return &ErrFuncNameInvalid{Name: ""}, []TokPos{sourcePosCall}
+			}
 			matches := re.FindStringSubmatch(string(ins.ArgContent[0].ArgContentBytesIfSurface))
 
 			if len(matches) < 2 {
@@ -1223,11 +1295,17 @@ func (vm *VM) Run() (error, []TokPos) {
 			if err != nil {
 				return &ErrFuncNameInvalid{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
 			}
+			if funCallIdx > 127 {
+				return &ErrFuncNameInvalid{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
+			}
 
 			// 删除后缀，返回剩余部分
 			funName := re.ReplaceAllString(string(ins.ArgContent[0].ArgContentBytesIfSurface), "")
 
 			// 获取函数运行要求
+			if vm.Env == nil {
+				return &ErrFuncNotFound{Name: funName}, []TokPos{sourcePosCall}
+			}
 			req := vm.Env.Funcs[string(ins.ArgContent[0].ArgContentBytesIfSurface)]
 			if req == nil {
 				return &ErrFuncNotFound{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
@@ -1235,8 +1313,15 @@ func (vm *VM) Run() (error, []TokPos) {
 
 			// 检查参数 (没有输出参数，因为它是隐私内存，不需要显式赋值)是否符合函数调用要求
 			// 构造参数
-			var ini map[int]int64
-			var inb map[int][]byte
+			ini := make(map[int]int64, len(req.ReqInput))
+			inb := make(map[int][]byte, len(req.ReqInput))
+			if len(ins.ArgContent) < len(req.ReqInput)+1 {
+				return &ErrFuncInputCount{
+					Name:     funName,
+					Expected: len(req.ReqInput),
+					Got:      len(ins.ArgContent) - 1,
+				}, []TokPos{sourcePosCall}
+			}
 			for i, r := range req.ReqInput {
 				kind := vm.Vars[ins.ArgContent[i+1].ArgContent].Kind
 				if r == "BYTES" {
@@ -1244,7 +1329,7 @@ func (vm *VM) Run() (error, []TokPos) {
 					if kind != PUB_HEAP {
 						return &ErrTypeMismatch{
 							Expected: "PUB_BYTES",
-							Got:      fmt.Sprintf("%s", kind),
+							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
 					val, ok := vm.getBytesVarPub(ins.ArgContent[i+1].ArgContent)
@@ -1258,7 +1343,7 @@ func (vm *VM) Run() (error, []TokPos) {
 					if kind != PUB_STACK {
 						return &ErrTypeMismatch{
 							Expected: "PUB_I64",
-							Got:      fmt.Sprintf("%s", kind),
+							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
 					val, ok := vm.getInt64VarPub(ins.ArgContent[i+1].ArgContent)
@@ -1270,7 +1355,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				} else {
 					return &ErrTypeMismatch{
 						Expected: "PUB_BYTES or PUB_I64",
-						Got:      fmt.Sprintf("%s", kind),
+						Got:      fmt.Sprintf("%v", kind),
 					}, []TokPos{sourcePosCall}
 				}
 			}
@@ -1325,7 +1410,6 @@ func (vm *VM) Run() (error, []TokPos) {
 						}, []TokPos{sourcePosCall}
 					}
 				case utils.TypeBytes:
-					_ = vm.allocVar(varNameThis, PUB_HEAP, int64(len(val.Value.([]byte))))
 					b, ok := val.Value.([]byte)
 					if !ok {
 						return &ErrCallBytesAssert{
@@ -1333,6 +1417,7 @@ func (vm *VM) Run() (error, []TokPos) {
 							Surface: val.Value,
 						}, []TokPos{sourcePosCall}
 					}
+					_ = vm.allocVar(varNameThis, PUB_HEAP, int64(len(b)))
 					ok = vm.updateVarBySurfaceBytesPub(varNameThis, b)
 					if !ok {
 						return &ErrUpdateVarBySurfaceBytes{
@@ -1343,7 +1428,7 @@ func (vm *VM) Run() (error, []TokPos) {
 				default:
 					return &ErrTypeMismatch{
 						Expected: "PUB_I64 or PUB_BYTES",
-						Got:      fmt.Sprintf("%s", val.Type),
+						Got:      fmt.Sprintf("%v", val.Type),
 					}, []TokPos{sourcePosCall}
 				}
 			}
@@ -1367,13 +1452,10 @@ func (vm *VM) Run() (error, []TokPos) {
 			exprOutsFroCall := parseRes.ThirdCommit
 			for i, val := range exprOutsFroCall.HashValues {
 				varNameThis := fmt.Sprintf("__internal_%s_%d_expr_%d", funName, funCallIdx, i)
-				_ = vm.allocVar(varNameThis, ISOLATED_HEAP, 0)
-				ok := vm.updateVarBySurfaceBytesPub(varNameThis, val[:])
+				ptr := vm.allocVar(varNameThis, ISOLATED_HEAP, int64(len(val)))
+				ok := vm.IsolatedMem.writeHeap(val[:], ptr)
 				if !ok {
-					return &ErrUpdateVarBySurfaceBytes{
-						VarName: varNameThis,
-						Surface: val[:],
-					}, []TokPos{sourcePosCall}
+					return &ErrIsolationMemInaccessible{VarName: varNameThis}, []TokPos{sourcePosCall}
 				}
 			}
 
@@ -1388,8 +1470,10 @@ func (vm *VM) Run() (error, []TokPos) {
 
 			// 载入
 			varNameThis := fmt.Sprintf("__internal_%s_%d_report", funName, funCallIdx)
-			ptr := vm.allocVar(varNameThis, ISOLATED_STACK, int64(len(reportContent)))
-			vm.IsolatedMem.writeHeap(reportContent, ptr)
+			ptr := vm.allocVar(varNameThis, ISOLATED_HEAP, int64(len(reportContent)))
+			if !vm.IsolatedMem.writeHeap(reportContent, ptr) {
+				return &ErrIsolationMemInaccessible{VarName: varNameThis}, []TokPos{sourcePosCall}
+			}
 
 			// 加载 proof 到 IsolationHeap 中
 			proofContent, err := os.ReadFile(result.PfPath)
@@ -1401,8 +1485,10 @@ func (vm *VM) Run() (error, []TokPos) {
 			}
 			// 载入
 			varNameThis = fmt.Sprintf("__internal_%s_%d_proof", funName, funCallIdx)
-			ptr = vm.allocVar(varNameThis, ISOLATED_STACK, int64(len(proofContent)))
-			vm.IsolatedMem.writeHeap(proofContent, ptr)
+			ptr = vm.allocVar(varNameThis, ISOLATED_HEAP, int64(len(proofContent)))
+			if !vm.IsolatedMem.writeHeap(proofContent, ptr) {
+				return &ErrIsolationMemInaccessible{VarName: varNameThis}, []TokPos{sourcePosCall}
+			}
 
 			// 加载 vkey 到 IsolationHeap 中
 			vkeyContent, err := os.ReadFile(result.VkeyPath)
@@ -1414,8 +1500,10 @@ func (vm *VM) Run() (error, []TokPos) {
 			}
 			// 载入
 			varNameThis = fmt.Sprintf("__internal_%s_%d_vkey", funName, funCallIdx)
-			ptr = vm.allocVar(varNameThis, ISOLATED_STACK, int64(len(vkeyContent)))
-			vm.IsolatedMem.writeHeap(vkeyContent, ptr)
+			ptr = vm.allocVar(varNameThis, ISOLATED_HEAP, int64(len(vkeyContent)))
+			if !vm.IsolatedMem.writeHeap(vkeyContent, ptr) {
+				return &ErrIsolationMemInaccessible{VarName: varNameThis}, []TokPos{sourcePosCall}
+			}
 
 			vm.PC++
 			vm.Lines++
@@ -1716,7 +1804,16 @@ func (vm *VM) dropVar(name string) error {
 	if !ok {
 		return &ErrVarNotFound{Name: name}
 	}
-	vm.Mem.free(ptr)
+	switch ptr.Kind {
+	case PUB_STACK, PUB_HEAP:
+		vm.Mem.free(ptr)
+	case PRIV_STACK, PRIV_HEAP:
+		vm.PrivacyMem.free(ptr)
+	case ISOLATED_STACK, ISOLATED_HEAP:
+		// Isolated memory is owned by the VM runtime and is not freed here.
+	default:
+		return &ErrUnsupportedMemType{MemType: ptr.Kind}
+	}
 	delete(vm.Vars, name)
 	return nil
 }
@@ -1724,13 +1821,13 @@ func (vm *VM) dropVar(name string) error {
 func (vm *VM) getVarsDiff() []VarsDiff {
 	var diff []VarsDiff
 	for name, addr := range vm.Vars {
-		if addr != vm.PreVars[name] {
+		pre, exists := vm.PreVars[name]
+		if !exists || addr != pre {
 			diff = append(diff, VarsDiff{
 				Name: name,
-				Pre:  vm.PreVars[name],
+				Pre:  pre,
 				Now:  addr,
 			})
-			continue
 		}
 	}
 	return diff
@@ -1743,7 +1840,7 @@ func (vm *VM) applyVarsDiff(diff []VarsDiff) {
 }
 
 func (vm *VM) copyVars() map[string]Ptr {
-	var newVars map[string]Ptr
+	newVars := make(map[string]Ptr, len(vm.Vars))
 	for name, addr := range vm.Vars {
 		newVars[name] = addr
 	}
@@ -1753,13 +1850,13 @@ func (vm *VM) copyVars() map[string]Ptr {
 func (vm *VM) getBlocksDiff() []BlocksDiff {
 	var diff []BlocksDiff
 	for label, block := range vm.Blocks {
-		if block != vm.PreBlocks[label] {
+		pre, exists := vm.PreBlocks[label]
+		if !exists || block != pre {
 			diff = append(diff, BlocksDiff{
 				Label: label,
-				Pre:   vm.PreBlocks[label],
+				Pre:   pre,
 				Now:   block,
 			})
-			continue
 		}
 	}
 	return diff
@@ -1772,7 +1869,7 @@ func (vm *VM) applyBlocksDiff(diff []BlocksDiff) {
 }
 
 func (vm *VM) copyBlocks() map[int64]Block {
-	var newBlocks map[int64]Block
+	newBlocks := make(map[int64]Block, len(vm.Blocks))
 	for label, block := range vm.Blocks {
 		newBlocks[label] = block
 	}

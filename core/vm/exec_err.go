@@ -52,20 +52,20 @@ func (e *ErrUpdatePrivVarBySurface) Error() string {
 // ErrLabelNotFound indicates a label was not found in the Blocks map.
 type ErrLabelNotFound struct{ Label int64 }
 
-func (e *ErrLabelNotFound) Error() string { return fmt.Sprintf("label '%s' not found", e.Label) }
+func (e *ErrLabelNotFound) Error() string { return fmt.Sprintf("label '%v' not found", e.Label) }
 
 // ErrLabelEmpty indicates a label's corresponding block is empty.
 type ErrLabelEmpty struct{ Label string }
 
 func (e *ErrLabelEmpty) Error() string {
-	return fmt.Sprintf("label '%s' block is empty", e.Label)
+	return fmt.Sprintf("label '%v' block is empty", e.Label)
 }
 
 // ErrBlockNotClosed indicates a BEGIN instruction never found its matching END.
 type ErrBlockNotClosed struct{ Label int64 }
 
 func (e *ErrBlockNotClosed) Error() string {
-	return fmt.Sprintf("block with label '%s' not closed", e.Label)
+	return fmt.Sprintf("block with label '%v' not closed", e.Label)
 }
 
 // ErrBlockLabelInvalid indicates a block label is not a valid integer.
@@ -75,7 +75,7 @@ type ErrBlockLabelInvalid struct {
 }
 
 func (e *ErrBlockLabelInvalid) Error() string {
-	return fmt.Sprintf("invalid block label '%s': %s", e.Label, e.Reason)
+	return fmt.Sprintf("invalid block label '%v': %v", e.Label, e.Reason)
 }
 
 // ============== Instruction Errors ==============
@@ -96,7 +96,7 @@ type ErrTypeContentLenMismatch struct {
 }
 
 func (e *ErrTypeContentLenMismatch) Error() string {
-	return fmt.Sprintf("length of ArgType %d and length of ArgCont %d do not equals: %s", e.ArgTypeHave, e.ArgContHave)
+	return fmt.Sprintf("length of ArgType %v and length of ArgCont %v do not equals", e.ArgTypeHave, e.ArgContHave)
 }
 
 // ErrTypeIsSurfaceLenMismatch indicates that len(ins.ArgType) != len(ins.ArgCont)
@@ -106,7 +106,7 @@ type ErrTypeIsSurfaceLenMismatch struct {
 }
 
 func (e *ErrTypeIsSurfaceLenMismatch) Error() string {
-	return fmt.Sprintf("length of ArgType %d and length of IsArgSurface %d do not equals: %s", e.ArgTypeHave, e.ArgIsSurfaceHave)
+	return fmt.Sprintf("length of ArgType %d and length of IsArgSurface %d do not equals", e.ArgTypeHave, e.ArgIsSurfaceHave)
 }
 
 // ErrUnknownOpcode indicates an unknown opcode.
@@ -120,7 +120,7 @@ func (e *ErrUnknownOpcode) Error() string {
 type ErrUnexpectedEnd struct{ Label int64 }
 
 func (e *ErrUnexpectedEnd) Error() string {
-	return fmt.Sprintf("unexpected end: with label '%s'", e.Label)
+	return fmt.Sprintf("unexpected end: with label '%v'", e.Label)
 }
 
 // ErrUpdateVarBySurfaceInt64 indicates a variable update by surface int64 failed.

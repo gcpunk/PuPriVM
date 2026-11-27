@@ -171,12 +171,11 @@ func (m *PubMemory) copy() *PubMemory {
 func (m *PubMemory) getDiff(oldMem *PubMemory) PubMemoryDiff {
 	var stackChanges []StackDiff
 	var heapChanges []HeapDiff
-	for addr, pre := range oldMem.Stack {
-		now, ok := m.Stack[addr]
+	for addr, now := range m.Stack {
+		pre, ok := oldMem.Stack[addr]
 		if !ok {
-			continue
-		}
-		if pre != now {
+			stackChanges = append(stackChanges, StackDiff{Addr: addr, Now: now})
+		} else if pre != now {
 			stackChanges = append(stackChanges, StackDiff{
 				Addr: addr,
 				Pre:  pre,
@@ -184,12 +183,11 @@ func (m *PubMemory) getDiff(oldMem *PubMemory) PubMemoryDiff {
 			})
 		}
 	}
-	for addr, pre := range oldMem.Heap {
-		now, ok := m.Heap[addr]
+	for addr, now := range m.Heap {
+		pre, ok := oldMem.Heap[addr]
 		if !ok {
-			continue
-		}
-		if !bytes.Equal(pre, now) {
+			heapChanges = append(heapChanges, HeapDiff{Addr: addr, Now: now})
+		} else if !bytes.Equal(pre, now) {
 			heapChanges = append(heapChanges, HeapDiff{
 				Addr: addr,
 				Pre:  pre,
@@ -206,12 +204,12 @@ func (m *PubMemory) getDiff(oldMem *PubMemory) PubMemoryDiff {
 
 func (m *PubMemory) applyDiff(diff PubMemoryDiff) {
 	for _, stackDiff := range diff.StackChanges {
-		if stackDiff.Now != stackDiff.Pre {
+		if _, exists := m.Stack[stackDiff.Addr]; !exists || stackDiff.Now != stackDiff.Pre {
 			m.Stack[stackDiff.Addr] = stackDiff.Now
 		}
 	}
 	for _, heapDiff := range diff.HeapChanges {
-		if !bytes.Equal(heapDiff.Now, heapDiff.Pre) {
+		if _, exists := m.Heap[heapDiff.Addr]; !exists || !bytes.Equal(heapDiff.Now, heapDiff.Pre) {
 			m.Heap[heapDiff.Addr] = heapDiff.Now
 		}
 	}
@@ -336,12 +334,15 @@ func (m *PrivacyMemory) getDiff(oldMem *PrivacyMemory) CounterMemoryDiff {
 	var stackChanges []CounterStackDiff
 	var heapChanges []CounterHeapDiff
 
-	for addr, pre := range oldMem.Stack {
-		now, ok := m.Stack[addr]
+	for addr, now := range m.Stack {
+		pre, ok := oldMem.Stack[addr]
 		if !ok {
-			continue
-		}
-		if pre.Detail != now.Detail || pre.Counter != now.Counter {
+			stackChanges = append(stackChanges, CounterStackDiff{
+				Addr: addr,
+				Now:  now.Detail,
+				NowCnt: now.Counter,
+			})
+		} else if pre.Detail != now.Detail || pre.Counter != now.Counter {
 			stackChanges = append(stackChanges, CounterStackDiff{
 				Addr:   addr,
 				Pre:    pre.Detail,
@@ -351,12 +352,15 @@ func (m *PrivacyMemory) getDiff(oldMem *PrivacyMemory) CounterMemoryDiff {
 			})
 		}
 	}
-	for addr, pre := range oldMem.Heap {
-		now, ok := m.Heap[addr]
+	for addr, now := range m.Heap {
+		pre, ok := oldMem.Heap[addr]
 		if !ok {
-			continue
-		}
-		if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
+			heapChanges = append(heapChanges, CounterHeapDiff{
+				Addr:   addr,
+				Now:    now.Detail,
+				NowCnt: now.Counter,
+			})
+		} else if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
 			heapChanges = append(heapChanges, CounterHeapDiff{
 				Addr:   addr,
 				Pre:    pre.Detail,
@@ -513,12 +517,15 @@ func (m *IsolatedMemory) getDiff(oldMem *IsolatedMemory) CounterMemoryDiff {
 	var stackChanges []CounterStackDiff
 	var heapChanges []CounterHeapDiff
 
-	for addr, pre := range oldMem.Stack {
-		now, ok := m.Stack[addr]
+	for addr, now := range m.Stack {
+		pre, ok := oldMem.Stack[addr]
 		if !ok {
-			continue
-		}
-		if pre.Detail != now.Detail || pre.Counter != now.Counter {
+			stackChanges = append(stackChanges, CounterStackDiff{
+				Addr: addr,
+				Now:  now.Detail,
+				NowCnt: now.Counter,
+			})
+		} else if pre.Detail != now.Detail || pre.Counter != now.Counter {
 			stackChanges = append(stackChanges, CounterStackDiff{
 				Addr:   addr,
 				Pre:    pre.Detail,
@@ -528,12 +535,15 @@ func (m *IsolatedMemory) getDiff(oldMem *IsolatedMemory) CounterMemoryDiff {
 			})
 		}
 	}
-	for addr, pre := range oldMem.Heap {
-		now, ok := m.Heap[addr]
+	for addr, now := range m.Heap {
+		pre, ok := oldMem.Heap[addr]
 		if !ok {
-			continue
-		}
-		if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
+			heapChanges = append(heapChanges, CounterHeapDiff{
+				Addr:   addr,
+				Now:    now.Detail,
+				NowCnt: now.Counter,
+			})
+		} else if !bytes.Equal(pre.Detail, now.Detail) || pre.Counter != now.Counter {
 			heapChanges = append(heapChanges, CounterHeapDiff{
 				Addr:   addr,
 				Pre:    pre.Detail,

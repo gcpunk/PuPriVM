@@ -47,7 +47,7 @@ type ErrBlockRecordMismatched struct {
 }
 
 func (e *ErrBlockRecordMismatched) Error() string {
-	return fmt.Sprintf("replayer detect ran %v and actual %v (label sign: &v)", e.Ran, e.Actual, e.LabelSign)
+	return fmt.Sprintf("replayer detect ran %v and actual %v (label sign: %v)", e.Ran, e.Actual, e.LabelSign)
 }
 
 type ErrVerifyRS struct {
