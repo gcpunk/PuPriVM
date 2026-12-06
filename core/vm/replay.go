@@ -520,18 +520,18 @@ func (vm *VM) Replay() (error, []TokPos) {
 			if !ok {
 				return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
 			}
-			if &tgtBlock.BeginPC == nil {
+			if tgtBlock.BeginPC < 0 {
 				return &ErrBlockLabelInvalid{
 					Label:  labelSign,
-					Reason: "begin pc ptr is nil",
+					Reason: "invalid begin pc, should be > 0",
 				}, []TokPos{ins.ArgContent[0].TokenPos}
 			}
-			if &tgtBlock.EndPC == nil {
+			if tgtBlock.EndPC < 0 {
 				return &ErrBlockNotClosed{
-						Label: labelSign,
-					}, []TokPos{
-						ins.ArgContent[0].TokenPos,
-					}
+					Label: labelSign,
+				}, []TokPos{
+					ins.ArgContent[0].TokenPos,
+				}
 			}
 			if tgtBlock.EndPC < tgtBlock.BeginPC {
 				// （若编译期无误，这里永远不会到达）
@@ -607,18 +607,18 @@ func (vm *VM) Replay() (error, []TokPos) {
 				if !ok {
 					return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
 				}
-				if &tgtBlock.BeginPC == nil {
+				if tgtBlock.BeginPC <= 0 {
 					return &ErrBlockLabelInvalid{
 						Label:  labelSign,
-						Reason: "begin pc ptr is nil",
+						Reason: "invalid begin pc, should be > 0",
 					}, []TokPos{ins.ArgContent[0].TokenPos}
 				}
-				if &tgtBlock.EndPC == nil {
+				if tgtBlock.EndPC <= 0 {
 					return &ErrBlockNotClosed{
-							Label: labelSign,
-						}, []TokPos{
-							ins.ArgContent[0].TokenPos,
-						}
+						Label: labelSign,
+					}, []TokPos{
+						ins.ArgContent[0].TokenPos,
+					}
 				}
 				if tgtBlock.EndPC < tgtBlock.BeginPC {
 					// （若编译期无误，这里永远不会到达）
@@ -722,12 +722,12 @@ func (vm *VM) Replay() (error, []TokPos) {
 			err = vm.Env.VerifyRS(funName, int8(funCallIdx))
 			if err != nil {
 				return &ErrVerifyRS{
-						FunName: funName,
-						Idx:     int8(funCallIdx),
-						Err:     err,
-					}, []TokPos{
-						sourcePosCall,
-					}
+					FunName: funName,
+					Idx:     int8(funCallIdx),
+					Err:     err,
+				}, []TokPos{
+					sourcePosCall,
+				}
 			}
 
 			vm.PrivacyMem.applyDiff(*trace.Priv)

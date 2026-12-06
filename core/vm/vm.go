@@ -504,7 +504,7 @@ func (vm *VM) Run() (error, []TokPos) {
 			/*
 				Code{
 					OpCode:       OpWrap{OP_UPDATE,TokPos{..}},
-					ArgType:      []ArgTypeWrap{..}, // 这里两个类型应该相等
+					ArgType:      []ArgTypeWrap{..}, // 这里两个类型应该相等，编译期保证
 					IsArgSurface: []IsSurfaceWrap{..}, // 第一个应该是变量名，第二个可以是表面值
 					ArgContent:   []ArgContWrap{..},
 				}
@@ -1055,18 +1055,18 @@ func (vm *VM) Run() (error, []TokPos) {
 			if !ok {
 				return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
 			}
-			if &tgtBlock.BeginPC == nil {
+			if tgtBlock.BeginPC <= 0 {
 				return &ErrBlockLabelInvalid{
 					Label:  labelSign,
-					Reason: "begin pc ptr is nil",
+					Reason: "invalid begin pc, should be > 0",
 				}, []TokPos{ins.ArgContent[0].TokenPos}
 			}
-			if &tgtBlock.EndPC == nil {
+			if tgtBlock.EndPC <= 0 {
 				return &ErrBlockNotClosed{
 						Label: labelSign,
 					}, []TokPos{
 						ins.ArgContent[0].TokenPos,
-					}
+				}
 			}
 			if tgtBlock.EndPC < tgtBlock.BeginPC {
 				// （若编译期无误，这里永远不会到达）
@@ -1155,13 +1155,13 @@ func (vm *VM) Run() (error, []TokPos) {
 				if !ok {
 					return &ErrLabelNotFound{Label: labelSign}, []TokPos{ins.ArgContent[0].TokenPos}
 				}
-				if &tgtBlock.BeginPC == nil {
+				if tgtBlock.BeginPC <= 0 {
 					return &ErrBlockLabelInvalid{
 						Label:  labelSign,
-						Reason: "begin pc ptr is nil",
+						Reason: "invalid begin pc, should be > 0",
 					}, []TokPos{ins.ArgContent[0].TokenPos}
 				}
-				if &tgtBlock.EndPC == nil {
+				if tgtBlock.EndPC <= 0 {
 					return &ErrBlockNotClosed{
 							Label: labelSign,
 						}, []TokPos{

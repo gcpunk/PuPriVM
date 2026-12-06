@@ -49,42 +49,50 @@ func SceFunctions(programPath, workdir string) error {
 				}
 				continue
 			case "joltonly":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "sp1tdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "jolttdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			default:
-				return axeerr.ExpectedTargetVrf
+				return &axeerr.UnexpectedTargetVrf{
+					GivenTargetVrf: cfg.TargetVerify,
+				}
 			}
 		case "cpp":
 			switch cfg.TargetVerify {
 			case "sp1only":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "joltonly":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "sp1tdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "jolttdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			default:
-				return axeerr.ExpectedTargetVrf
+				return &axeerr.UnexpectedTargetVrf{
+					GivenTargetVrf: cfg.TargetVerify,
+				}
 			}
 		case "c":
 			switch cfg.TargetVerify {
 			case "sp1only":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "joltonly":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "sp1tdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			case "jolttdx":
-				return axeerr.Unimplement
+				return &axeerr.Unimplement{}
 			default:
-				return axeerr.ExpectedTargetVrf
+				return &axeerr.UnexpectedTargetVrf{
+					GivenTargetVrf: cfg.TargetVerify,
+				}
 			}
 		default:
-			return axeerr.ExpectedLanguage
+			return &axeerr.UnexpectedLanguage{
+				GivenLanguage: cfg.SourceLanguage,
+			}
 		}
 	}
 
