@@ -1,18 +1,19 @@
 use anyhow::Result;
-use clap::{Parser};
+use clap::Parser;
 use sp1_sdk::{ProverClient, SP1Stdin, SP1ProofMode, Prover, ProveRequest, ProvingKey, HashableKey};
 use std::fs;
 use std::path::PathBuf;
 
 #[derive(Parser)]
+#[command(name = env!("CARGO_PKG_NAME"))]
 struct Cli {
     /// 标准格式的 AXE RsFunc 编译产物路径（包含 ELF 文件）
-    #[arg(short, long)]
-    cwkdir: PathBuf,
+    #[arg(short, long, visible_alias = "cwkdir")]
+    compile_dir: PathBuf,
 
     /// 项目名称
-    #[arg(short, long)]
-    fnname: String,
+    #[arg(short, long, visible_alias = "fnname")]
+    function_name: String,
 
     /// 输入文件路径 (可选)
     #[arg(short, long)]
@@ -23,8 +24,8 @@ struct Cli {
     mode: String,
 
     /// 工作目录（输出文件保存在这里）
-    #[arg(short, long)]
-    wkdir: PathBuf,
+    #[arg(short, long, visible_alias = "wkdir")]
+    work_dir: PathBuf,
 }
 
 #[tokio::main]
@@ -32,20 +33,27 @@ async fn main() -> Result<()> {
     env_logger::init();
     let cli = Cli::parse();
 
-    run_prove(&cli.cwkdir, &cli.fnname, cli.input.as_ref(), &cli.mode, &cli.wkdir).await?;
+    run_prove(
+        &cli.compile_dir,
+        &cli.function_name,
+        cli.input.as_deref(),
+        &cli.mode,
+        &cli.work_dir,
+    )
+    .await?;
 
     Ok(())
 }
 
 async fn run_prove(
-    target_path: &PathBuf,
-    function_name: &String,
-    input_path: Option<&PathBuf>,
+    compile_dir: &std::path::Path,
+    function_name: &str,
+    input_path: Option<&std::path::Path>,
     mode: &str,
-    wkdir: &PathBuf
+    work_dir: &std::path::Path,
 ) -> Result<()> {
     // 1. 读取 ELF 文件
-    let elf_bytes = fs::read(PathBuf::from(target_path).join("elf-compilation").join("riscv64im-succinct-zkvm-elf").join("release").join(function_name))?;
+    let elf_bytes = fs::read(compile_dir.join("elf-compilation").join("riscv64im-succinct-zkvm-elf").join("release").join(function_name))?;
 
     // 2. 准备输入数据 (stdin)
     let (stdin_exec, stdin_prove) = if let Some(path) = input_path {
@@ -63,7 +71,7 @@ async fn run_prove(
     let (public_values, exec_report) = client.execute(pk.elf().clone(), stdin_exec).await?;
 
     // 设置路径
-    let base:PathBuf = PathBuf::from(wkdir).join("execution_out");
+    let base:PathBuf = work_dir.join("execution_out");
     let pv_out:PathBuf = base.join("pv.txt");
     let rp_out:PathBuf = base.join("report.json");
     let pf_out:PathBuf = base.join("proof.bin");

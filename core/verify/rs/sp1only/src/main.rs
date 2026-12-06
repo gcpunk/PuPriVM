@@ -5,17 +5,19 @@ use std::path::PathBuf;
 use std::fs;
 
 #[derive(Parser)]
+#[command(name = env!("CARGO_PKG_NAME"))]
 struct Cli {
     /// RsFunc 编译产物目录
-    #[arg(long, short)]
-    cwkdir: PathBuf,
+    #[arg(long, short, visible_alias = "cwkdir")]
+    compile_dir: PathBuf,
 
     /// 运行输出目录
-    ewkdir: PathBuf,
+    #[arg(long, visible_alias = "ewkdir")]
+    execution_dir: PathBuf,
 
     /// function name
-    #[arg(long, short)]
-    fnname: String,
+    #[arg(long, short, visible_alias = "fnname")]
+    function_name: String,
 }
 
 #[tokio::main]
@@ -23,20 +25,20 @@ async fn main() -> Result<()> {
     env_logger::init();
     let cli = Cli::parse();
 
-    run_verify(&cli.cwkdir, &cli.ewkdir, &cli.fnname).await?;
+    run_verify(&cli.compile_dir, &cli.execution_dir, &cli.function_name).await?;
 
     Ok(())
 }
 
 async fn run_verify(
-    compile_wkdir: &PathBuf,
-    exec_wkdir: &PathBuf,
-    function_name: &String,
+    compile_dir: &PathBuf,
+    execution_dir: &PathBuf,
+    function_name: &str,
 ) -> Result<()> {
-    let pf_path:PathBuf = PathBuf::from(exec_wkdir).join("execution_out").join("proof.bin");
+    let pf_path: PathBuf = execution_dir.join("execution_out").join("proof.bin");
 
     let proof = sp1_sdk::SP1ProofWithPublicValues::load(pf_path)?;
-    let elf_bytes = fs::read(PathBuf::from(compile_wkdir).join("elf-compilation").join("riscv64im-succinct-zkvm-elf").join("release").join(function_name))?;
+    let elf_bytes = fs::read(compile_dir.join("elf-compilation").join("riscv64im-succinct-zkvm-elf").join("release").join(function_name))?;
 
     let client = ProverClient::from_env().await;
     let pk = client.setup(elf_bytes.into()).await?;

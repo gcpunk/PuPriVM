@@ -221,7 +221,7 @@ func executeCmd() *cobra.Command {
 
 	cmd.Flags().StringVarP(&cwkdir, "cwkdir", "cw", "./compile_workdir", "path to the workdir to compile results")
 	cmd.Flags().StringVarP(&functionPath, "fnpath", "fp", "./my_func", "path to the function")
-	cmd.Flags().StringVarP(&inputPath, "in", "i", ",/input.bin", "path to input file")
+	cmd.Flags().StringVarP(&inputPath, "in", "i", "", "optional path to input file")
 	cmd.Flags().StringVarP(&wkdir, "wkdir", "w", "./execute_workdir", "path to the workdir to save results")
 
 	return cmd
