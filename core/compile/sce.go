@@ -1,9 +1,9 @@
 package compile
 
 import (
-	axeerr "axe-cr/core/axe-err"
 	"axe-cr/core/config"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -13,7 +13,7 @@ func SceFunctions(programPath, workdir string) error {
 	basePath := filepath.Join(programPath, "src", "functions")
 	functions, err := os.ReadDir(basePath)
 	if err != nil {
-		return err
+		return fmt.Errorf("read functions directory %q: %w", basePath, err)
 	}
 	var functionNames []string
 	for _, entry := range functions {
@@ -26,73 +26,36 @@ func SceFunctions(programPath, workdir string) error {
 	// 编译它们
 	for _, functionName := range functionNames {
 		// 读取配置文件
-		cfgBytes, err := os.ReadFile(filepath.Join(filepath.Join(basePath, functionName, "axe_fn.json")))
+		cfgPath := filepath.Join(basePath, functionName, "axe_fn.json")
+		cfgBytes, err := os.ReadFile(cfgPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("read function config %q: %w", cfgPath, err)
 		}
 
 		// 解析配置
 		var cfg config.AxeFunctionConfig
 		err = json.Unmarshal(cfgBytes, &cfg)
 		if err != nil {
-			return err
+			return fmt.Errorf("parse function config %q: %w", cfgPath, err)
 		}
 
-		// 根据语言和环境配置选用合适的编译函数
 		switch cfg.SourceLanguage {
 		case "rs":
-			switch cfg.TargetVerify {
-			case "sp1only":
-				err := Rs2Sp1Target(filepath.Join(basePath, functionName), workdir)
-				if err != nil {
-					return err
-				}
-				continue
-			case "joltonly":
-				return &axeerr.Unimplement{}
-			case "sp1tdx":
-				return &axeerr.Unimplement{}
-			case "jolttdx":
-				return &axeerr.Unimplement{}
-			default:
-				return &axeerr.UnexpectedTargetVrf{
-					GivenTargetVrf: cfg.TargetVerify,
-				}
+			if cfg.TargetVerify != "sp1only" {
+				return fmt.Errorf("compile function %q: unsupported target verify %q", functionName, cfg.TargetVerify)
 			}
-		case "cpp":
-			switch cfg.TargetVerify {
-			case "sp1only":
-				return &axeerr.Unimplement{}
-			case "joltonly":
-				return &axeerr.Unimplement{}
-			case "sp1tdx":
-				return &axeerr.Unimplement{}
-			case "jolttdx":
-				return &axeerr.Unimplement{}
-			default:
-				return &axeerr.UnexpectedTargetVrf{
-					GivenTargetVrf: cfg.TargetVerify,
-				}
+			if err := Rs2Sp1Target(filepath.Join(basePath, functionName), workdir); err != nil {
+				return fmt.Errorf("compile function %q: %w", functionName, err)
 			}
-		case "c":
-			switch cfg.TargetVerify {
-			case "sp1only":
-				return &axeerr.Unimplement{}
-			case "joltonly":
-				return &axeerr.Unimplement{}
-			case "sp1tdx":
-				return &axeerr.Unimplement{}
-			case "jolttdx":
-				return &axeerr.Unimplement{}
-			default:
-				return &axeerr.UnexpectedTargetVrf{
-					GivenTargetVrf: cfg.TargetVerify,
-				}
-			}
+		case "cpp", "c":
+			return fmt.Errorf(
+				"compile function %q: source language %q with target %q is not implemented",
+				functionName,
+				cfg.SourceLanguage,
+				cfg.TargetVerify,
+			)
 		default:
-			return &axeerr.UnexpectedLanguage{
-				GivenLanguage: cfg.SourceLanguage,
-			}
+			return fmt.Errorf("compile function %q: unsupported source language %q", functionName, cfg.SourceLanguage)
 		}
 	}
 

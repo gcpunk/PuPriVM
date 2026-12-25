@@ -15,6 +15,5 @@ func Rs2Sp1Target(functionPath, workDir string) error {
 	if err != nil {
 		return fmt.Errorf("command failed: %w, output: %s", err, out)
 	}
-	fmt.Println(string(out))
 	return nil
 }

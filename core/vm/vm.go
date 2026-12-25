@@ -1326,30 +1326,51 @@ func (vm *VM) Run() (error, []TokPos) {
 				kind := vm.Vars[ins.ArgContent[i+1].ArgContent].Kind
 				if r == "BYTES" {
 					// require for bytes (pub and priv is acceptable)
-					if kind != PUB_HEAP {
+
+					var val []byte
+					switch kind {
+					case PUB_HEAP:
+						var ok bool
+						val, ok = vm.getBytesVarPub(ins.ArgContent[i+1].ArgContent)
+						if !ok {
+							return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
+						}
+					case PRIV_HEAP:
+						var ok bool
+						val, ok = vm.getBytesVarPriv(ins.ArgContent[i+1].ArgContent)
+						if !ok {
+							return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
+						}
+					default:
 						return &ErrTypeMismatch{
-							Expected: "PUB_BYTES",
+							Expected: "PUB_BYTES or PRIV_BYTES",
 							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
-					val, ok := vm.getBytesVarPub(ins.ArgContent[i+1].ArgContent)
-					if !ok {
-						return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
-					}
+					
 					inb[i] = val
 					continue
 				} else if r == "I64" {
 					// require for int64 (pub and priv is acceptable)
-					if kind != PUB_STACK {
-						return &ErrTypeMismatch{
-							Expected: "PUB_I64",
-							Got:      fmt.Sprintf("%v", kind),
-						}, []TokPos{sourcePosCall}
-					}
-					val, ok := vm.getInt64VarPub(ins.ArgContent[i+1].ArgContent)
+					
+					var val int64
+					switch kind {
+					case PUB_STACK:
+						var ok bool
+						val, ok = vm.getInt64VarPub(ins.ArgContent[i+1].ArgContent)
 					if !ok {
 						return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
 					}
+					case PRIV_STACK:
+						var ok bool
+						val, ok = vm.getInt64VarPriv(ins.ArgContent[i+1].ArgContent)
+						if !ok {
+							return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
+						}or PRIV_I64",
+							Got:      fmt.Sprintf("%v", kind),
+						}, []TokPos{sourcePosCall}
+					}
+					
 					ini[i] = val
 					continue
 				} else {
@@ -1383,6 +1404,9 @@ func (vm *VM) Run() (error, []TokPos) {
 			if err != nil {
 				return &ErrParsePvFailed{
 					Path:     result.PvPath,
+					default:
+						return &ErrTypeMismatch{
+							Expected: "PUB_I64 
 					Detailed: fmt.Sprintf("Failed to parse pv file: %v", err),
 				}, []TokPos{sourcePosCall}
 			}
@@ -1539,6 +1563,10 @@ func (vm *VM) Run() (error, []TokPos) {
 		}
 	}
 	return nil, []TokPos{}
+}
+
+func (vm *VM) DynamicInjectCode(codes []Code) {
+	vm.Codes = codes 
 }
 
 func (vm *VM) extractArithmeticToken(ins Code, position int64) (int64, error, []TokPos, bool) {

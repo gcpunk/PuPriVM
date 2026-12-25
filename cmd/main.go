@@ -7,7 +7,9 @@ import (
 	"axe-cr/core/verify"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 )
@@ -19,42 +21,74 @@ type Output struct {
 	Data    interface{} `json:"data,omitempty"`
 }
 
-// printOutput serializes and prints the output in JSON format, then exits.
-func printOutput(status, message string, data interface{}) {
-	out := Output{
+func writeOutput(w io.Writer, status, message string, data interface{}) error {
+	if err := json.NewEncoder(w).Encode(Output{
 		Status:  status,
 		Message: message,
 		Data:    data,
+	}); err != nil {
+		return fmt.Errorf("write JSON output: %w", err)
 	}
-	jsonBytes, _ := json.Marshal(out)
-	fmt.Println(string(jsonBytes))
-	if status == "error" {
+	return nil
+}
+
+func main() {
+	if err := runCLI(os.Args[1:], os.Stdout); err != nil {
 		os.Exit(1)
 	}
 }
 
-func main() {
+func runCLI(args []string, out io.Writer) error {
 	rootCmd := &cobra.Command{
-		Use:   "axe",
-		Short: "A toolchain for AXE program.",
-		Long:  "A powerful toolchain for AXE Smart Contract Programming Language.",
+		Use:           "axe",
+		Short:         "A toolchain for AXE program.",
+		Long:          "A toolchain for the AXE Smart Contract Programming Language.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
+	rootCmd.SetArgs(args)
+	rootCmd.SetOut(out)
+	rootCmd.SetErr(io.Discard)
 
-	// for functions
 	rootCmd.AddCommand(compileCmd())
 	rootCmd.AddCommand(executeCmd())
 	rootCmd.AddCommand(verifyCmd())
-
-	// for whole sce program
-	rootCmd.AddCommand(sceCompileCmd()) // todo
-	rootCmd.AddCommand(sceExecuteCmd()) // todo
-	rootCmd.AddCommand(sceVerifyCmd())  // todo
+	rootCmd.AddCommand(sceCompileCmd())
+	rootCmd.AddCommand(sceExecuteCmd())
+	rootCmd.AddCommand(sceVerifyCmd())
 
 	if err := rootCmd.Execute(); err != nil {
-		out, _ := json.Marshal(map[string]string{"status": "error", "message": err.Error()})
-		fmt.Println(string(out))
-		os.Exit(1)
+		if outputErr := writeOutput(out, "error", err.Error(), nil); outputErr != nil {
+			return fmt.Errorf("%w (also failed to encode command error: %v)", err, outputErr)
+		}
+		return err
 	}
+	return nil
+}
+
+func absolutePath(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", path, err)
+	}
+	return absPath, nil
+}
+
+func loadSupportedFunctionConfig(functionPath string) (*config.AxeFunctionConfig, error) {
+	fcfg, err := config.LoadFunctionConfig(functionPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load function config: %w", err)
+	}
+	if fcfg.SourceLanguage != "rs" {
+		return nil, fmt.Errorf("unsupported source language: %s", fcfg.SourceLanguage)
+	}
+	if fcfg.TargetVerify != "sp1only" {
+		return nil, fmt.Errorf("unsupported target verify: %s", fcfg.TargetVerify)
+	}
+	return fcfg, nil
 }
 
 func compileCmd() *cobra.Command {
@@ -66,71 +100,29 @@ func compileCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "compile",
 		Short:   "compile your function to executable files.",
-		Long:    "compile your function (include rs, c, cpp, sc) to executable files.",
-		Example: "axe compile -fp ./my_func -w ./workdir",
-		Run: func(cmd *cobra.Command, args []string) {
-			fcfg, err := config.LoadFunctionConfig(functionPath)
+		Long:    "compile a supported function to executable files.",
+		Example: "axe compile --fnpath ./my_func -w ./workdir",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fnPath, err := absolutePath(functionPath)
 			if err != nil {
-				printOutput("error", fmt.Sprintf("failed to load function config: %v", err), nil)
-				return
+				return err
 			}
-			switch fcfg.SourceLanguage {
-			case "rs":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					err := compile.Rs2Sp1Target(functionPath, workDir)
-					if err != nil {
-						printOutput("error", fmt.Sprintf("compile rs to sp1 target failed: %v", err), nil)
-						return
-					}
-					printOutput("success", "compile successfully!", nil)
-					return
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "cpp":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "c":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			default:
-				printOutput("error", fmt.Sprintf("unsupported source language: %s", fcfg.SourceLanguage), nil)
-				return
+			outputDir, err := absolutePath(workDir)
+			if err != nil {
+				return err
 			}
+			if _, err := loadSupportedFunctionConfig(fnPath); err != nil {
+				return err
+			}
+			if err := compile.Rs2Sp1Target(fnPath, outputDir); err != nil {
+				return fmt.Errorf("compile rs to sp1 target failed: %w", err)
+			}
+			return writeOutput(cmd.OutOrStdout(), "success", "compile successfully!", nil)
 		},
 	}
 
-	cmd.Flags().StringVarP(&functionPath, "fnpath", "fp", "./my_func", "path to the function")
+	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
 	cmd.Flags().StringVarP(&workDir, "wkdir", "w", "./compile_workdir", "path to the workdir to save results")
 
 	return cmd
@@ -148,79 +140,46 @@ func executeCmd() *cobra.Command {
 		Use:     "execute",
 		Short:   "execute function in local.",
 		Long:    "execute function in local, this should be used by worker nodes, or test builder.",
-		Example: "./axe execute -cw ./cpmpile_workdir -fp ./my_func -i ./input.bin -w ./workdir",
-		Run: func(cmd *cobra.Command, args []string) {
-			// Load function configuration
-			fcfg, err := config.LoadFunctionConfig(functionPath)
+		Example: "axe execute --cwkdir ./compile_workdir --fnpath ./my_func -i ./input.bin -w ./workdir",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fnPath, err := absolutePath(functionPath)
 			if err != nil {
-				printOutput("error", fmt.Sprintf("failed to load function config: %v", err), nil)
-				return
+				return err
+			}
+			compileDir, err := absolutePath(cwkdir)
+			if err != nil {
+				return err
+			}
+			inputFile, err := absolutePath(inputPath)
+			if err != nil {
+				return err
+			}
+			outputDir, err := absolutePath(wkdir)
+			if err != nil {
+				return err
+			}
+			fcfg, err := loadSupportedFunctionConfig(fnPath)
+			if err != nil {
+				return err
 			}
 
-			switch fcfg.SourceLanguage {
-			case "rs":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					res, err := execute.RsSp1only(cwkdir, fcfg.FunctionName, inputPath, fcfg.ProveType, wkdir)
-					if err != nil {
-						printOutput("error", fmt.Sprintf("execute rs sp1 failed: %v", err), nil)
-						return
-					}
-					data := map[string]interface{}{
-						"public_values_path": res.PvPath,
-						"report_path":        res.RpPath,
-						"proof_path":         res.PfPath,
-						"vkey_path":          res.VkeyPath,
-					}
-					printOutput("success", "execution completed", data)
-					return
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "cpp":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "c":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			default:
-				printOutput("error", fmt.Sprintf("unsupported source language: %s", fcfg.SourceLanguage), nil)
-				return
+			res, err := execute.RsSp1only(compileDir, fcfg.FunctionName, inputFile, fcfg.ProveType, outputDir)
+			if err != nil {
+				return fmt.Errorf("execute rs sp1 failed: %w", err)
 			}
+			data := map[string]string{
+				"public_values_path": res.PvPath,
+				"report_path":        res.RpPath,
+				"proof_path":         res.PfPath,
+				"vkey_path":          res.VkeyPath,
+			}
+			return writeOutput(cmd.OutOrStdout(), "success", "execution completed", data)
 		},
 	}
 
-	cmd.Flags().StringVarP(&cwkdir, "cwkdir", "cw", "./compile_workdir", "path to the workdir to compile results")
-	cmd.Flags().StringVarP(&functionPath, "fnpath", "fp", "./my_func", "path to the function")
+	cmd.Flags().StringVar(&cwkdir, "cwkdir", "./compile_workdir", "path to the workdir to compile results")
+	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
 	cmd.Flags().StringVarP(&inputPath, "in", "i", "", "optional path to input file")
 	cmd.Flags().StringVarP(&wkdir, "wkdir", "w", "./execute_workdir", "path to the workdir to save results")
 
@@ -238,74 +197,35 @@ func verifyCmd() *cobra.Command {
 		Use:     "verify",
 		Short:   "verify function execute result.",
 		Long:    "verify function execute result, this should be used by verify nodes, or caller.",
-		Example: "./axe verify -cw ./compile_workdir -ew ./execute_workdir -fp ./my_func",
-		Run: func(cmd *cobra.Command, args []string) {
-			// Load function configuration
-			fcfg, err := config.LoadFunctionConfig(functionPath)
+		Example: "axe verify --cwkdir ./compile_workdir --ewkdir ./execute_workdir --fnpath ./my_func",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fnPath, err := absolutePath(functionPath)
 			if err != nil {
-				printOutput("error", fmt.Sprintf("failed to load function config: %v", err), nil)
-				return
+				return err
 			}
-
-			switch fcfg.SourceLanguage {
-			case "rs":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					err := verify.RsSp1only(cwkdir, ewkdir, fcfg.FunctionName)
-					if err != nil {
-						printOutput("error", fmt.Sprintf("verify rs sp1 only failed: %v", err), nil)
-						return
-					}
-					printOutput("success", "verify successful", nil)
-					return
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "cpp":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			case "c":
-				switch fcfg.TargetVerify {
-				case "sp1only":
-					// todo
-				case "joltonly":
-					// todo
-				case "sp1tdx":
-					// todo
-				case "jolttdx":
-					// todo
-				default:
-					printOutput("error", fmt.Sprintf("unsupported target verify: %s", fcfg.TargetVerify), nil)
-					return
-				}
-			default:
-				printOutput("error", fmt.Sprintf("unsupported source language: %s", fcfg.SourceLanguage), nil)
-				return
+			compileDir, err := absolutePath(cwkdir)
+			if err != nil {
+				return err
 			}
+			executionDir, err := absolutePath(ewkdir)
+			if err != nil {
+				return err
+			}
+			fcfg, err := loadSupportedFunctionConfig(fnPath)
+			if err != nil {
+				return err
+			}
+			if err := verify.RsSp1only(compileDir, executionDir, fcfg.FunctionName); err != nil {
+				return fmt.Errorf("verify rs sp1 only failed: %w", err)
+			}
+			return writeOutput(cmd.OutOrStdout(), "success", "verify successful", nil)
 		},
 	}
 
-	cmd.Flags().StringVarP(&cwkdir, "cwkdir", "cw", "./compile_workdir", "path to workdir to compile result")
-	cmd.Flags().StringVarP(&ewkdir, "ewkdir", "ew", "./execute_workdir", "path to workdir to execute result")
-	cmd.Flags().StringVarP(&functionPath, "fnpath", "fp", "./my_func", "path to the function")
+	cmd.Flags().StringVar(&cwkdir, "cwkdir", "./compile_workdir", "path to workdir to compile result")
+	cmd.Flags().StringVar(&ewkdir, "ewkdir", "./execute_workdir", "path to workdir to execute result")
+	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
 
 	return cmd
 }
@@ -316,44 +236,45 @@ func sceCompileCmd() *cobra.Command {
 		wkdir       string
 	)
 
-	cmd := cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "compile-sce",
-		Short:   "compile the whole sce program. ",
-		Long:    "compile the whole sce program automatically through only one instruction. ",
-		Example: "./axe compile-sce -p ./my_program -w ./sce_compile_workdir",
-		Run: func(cmd *cobra.Command, args []string) {
-			err := compile.SceFunctions(programPath, wkdir)
+		Short:   "compile supported functions in an SCE program.",
+		Long:    "compile the supported functions in an SCE program; entry compilation is not implemented.",
+		Example: "axe compile-sce -p ./my_program -w ./sce_compile_workdir",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			projectDir, err := absolutePath(programPath)
 			if err != nil {
-				printOutput("error", fmt.Sprintf("failed to compile inside functions: %v", err), nil)
-				return
+				return err
 			}
-			printOutput("success", "compile successfully!", nil)
-			return
+			outputDir, err := absolutePath(wkdir)
+			if err != nil {
+				return err
+			}
+			if err := compile.SceFunctions(projectDir, outputDir); err != nil {
+				return fmt.Errorf("failed to compile inside functions: %w", err)
+			}
+			return writeOutput(cmd.OutOrStdout(), "success", "compile successfully!", nil)
 		},
 	}
 
 	cmd.Flags().StringVarP(&programPath, "path", "p", "./my_program", "path to your sce program")
 	cmd.Flags().StringVarP(&wkdir, "wkdir", "w", "./sce_compile_workdir", "path to workdir to save compile result")
 
-	return &cmd
+	return cmd
 }
 
 func sceExecuteCmd() *cobra.Command {
-	var ()
-
-	cmd := cobra.Command{
+	return &cobra.Command{
 		Use:     "execute-sce",
-		Short:   "execute the whole sce program. ",
-		Long:    "execute the whole sce program automatically through only one instruction. ",
-		Example: "axe execute-sce ",
-		Run: func(cmd *cobra.Command, args []string) {
-
+		Short:   "execute the whole sce program.",
+		Long:    "execute the whole sce program; this workflow is not implemented yet.",
+		Example: "axe execute-sce",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return fmt.Errorf("execute-sce is not implemented")
 		},
 	}
-
-	cmd.Flags()
-
-	return &cmd
 }
 
 func sceVerifyCmd() *cobra.Command {
@@ -363,19 +284,20 @@ func sceVerifyCmd() *cobra.Command {
 		targetVerify string
 	)
 
-	cmd := cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "verify-sce",
-		Short:   "verify the whole sce program. ",
-		Long:    "verify the whole sce program automatically through only one struct. ",
-		Example: "axe verify-sce ",
-		Run: func(cmd *cobra.Command, args []string) {
-
+		Short:   "verify the whole sce program.",
+		Long:    "verify the whole sce program; this workflow is not implemented yet.",
+		Example: "axe verify-sce",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return fmt.Errorf("verify-sce is not implemented")
 		},
 	}
 
-	cmd.Flags().StringVarP(&programPath, "path", "p", "", "path to your sce program. ")
-	cmd.Flags().StringVarP(&programName, "name", "n", "", "your program name. ")
-	cmd.Flags().StringVarP(&targetVerify, "targetvrf", "tv", "", "target platform for verification. ")
+	cmd.Flags().StringVarP(&programPath, "path", "p", "", "path to your sce program")
+	cmd.Flags().StringVarP(&programName, "name", "n", "", "your program name")
+	cmd.Flags().StringVar(&targetVerify, "targetvrf", "", "target platform for verification")
 
-	return &cmd
+	return cmd
 }
