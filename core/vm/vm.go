@@ -1366,7 +1366,10 @@ func (vm *VM) Run() (error, []TokPos) {
 						val, ok = vm.getInt64VarPriv(ins.ArgContent[i+1].ArgContent)
 						if !ok {
 							return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
-						}or PRIV_I64",
+						}
+					default:
+						return &ErrTypeMismatch{
+							Expected: "PUB_I64 or PRIV_I64",
 							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
@@ -1404,9 +1407,6 @@ func (vm *VM) Run() (error, []TokPos) {
 			if err != nil {
 				return &ErrParsePvFailed{
 					Path:     result.PvPath,
-					default:
-						return &ErrTypeMismatch{
-							Expected: "PUB_I64 
 					Detailed: fmt.Sprintf("Failed to parse pv file: %v", err),
 				}, []TokPos{sourcePosCall}
 			}
@@ -1735,7 +1735,7 @@ func (vm *VM) getBytesVarPriv(name string) ([]byte, bool) {
 	}
 	return vm.PrivacyMem.readHeap(ptr)
 }
-
+/*
 // updateVarByIdentifier 设置变量值
 func (vm *VM) updateVarByIdentifier(name string, valIdentifier string) bool {
 	targetPtr, ok := vm.Vars[name]
@@ -1777,6 +1777,7 @@ func (vm *VM) updateVarByIdentifier(name string, valIdentifier string) bool {
 		panic(fmt.Sprintf("unsupported ptr kind: %v", dataPtr.Kind))
 	}
 }
+	*/
 
 func (vm *VM) updateVarBySurfaceInt64Pub(name string, i int64) bool {
 	ptr, ok := vm.Vars[name]
