@@ -24,8 +24,8 @@ fn main() -> Result<()> {
     // 将十六进制字符串转回 Vec<Vec<u8>>
     let bytes: Vec<Vec<u8>> = cli.byte
         .iter()
-        .map(|s| hex::decode(s).unwrap())
-        .collect();
+        .map(|s| hex::decode(s))
+        .collect::<Result<_, _>>()?;
 
     match serialize_sp1_in(&cli.int, &bytes, &cli.swkdir) {
         Ok(path) => {

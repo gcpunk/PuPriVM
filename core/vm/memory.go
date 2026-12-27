@@ -2,15 +2,15 @@ package vm
 
 import (
 	"bytes"
+	"sync/atomic"
 )
 
-// 地址分配器，初始地址从 0 开始
-var nextPubStackAddr int64 = 0
-var nextPubHeapAddr int64 = 0
-var nextPrivStackAddr int64 = 0
-var nextPrivHeapAddr int64 = 0
-var nextIsoStackAddr int64 = 0
-var nextIsoHeapAddr int64 = 0
+var nextPubStackAddr atomic.Int64
+var nextPubHeapAddr atomic.Int64
+var nextPrivStackAddr atomic.Int64
+var nextPrivHeapAddr atomic.Int64
+var nextIsoStackAddr atomic.Int64
+var nextIsoHeapAddr atomic.Int64
 
 type PubMemory struct {
 	Stack map[int64]int64
@@ -76,15 +76,13 @@ func NewIsolationMemoryObj() *IsolatedMemory {
 // ==================== PubMemory ====================
 
 func (m *PubMemory) allocStack() Ptr {
-	addr := nextPubStackAddr
-	nextPubStackAddr++
+	addr := nextPubStackAddr.Add(1) - 1
 	m.Stack[addr] = 0
 	return Ptr{Kind: PUB_STACK, Pointer: addr}
 }
 
 func (m *PubMemory) allocHeap(size int64) Ptr {
-	addr := nextPubHeapAddr
-	nextPubHeapAddr++
+	addr := nextPubHeapAddr.Add(1) - 1
 	m.Heap[addr] = make([]byte, size)
 	return Ptr{Kind: PUB_HEAP, Pointer: addr}
 }
@@ -218,8 +216,7 @@ func (m *PubMemory) applyDiff(diff PubMemoryDiff) {
 // ==================== PrivacyMemory ====================
 
 func (m *PrivacyMemory) allocStack() Ptr {
-	addr := nextPrivStackAddr
-	nextPrivStackAddr++
+	addr := nextPrivStackAddr.Add(1) - 1
 	m.Stack[addr] = struct {
 		Detail  int64
 		Counter int8
@@ -228,8 +225,7 @@ func (m *PrivacyMemory) allocStack() Ptr {
 }
 
 func (m *PrivacyMemory) allocHeap(size int64) Ptr {
-	addr := nextPrivHeapAddr
-	nextPrivHeapAddr++
+	addr := nextPrivHeapAddr.Add(1) - 1
 	m.Heap[addr] = struct {
 		Detail  []byte
 		Counter int8
@@ -338,8 +334,8 @@ func (m *PrivacyMemory) getDiff(oldMem *PrivacyMemory) CounterMemoryDiff {
 		pre, ok := oldMem.Stack[addr]
 		if !ok {
 			stackChanges = append(stackChanges, CounterStackDiff{
-				Addr: addr,
-				Now:  now.Detail,
+				Addr:   addr,
+				Now:    now.Detail,
 				NowCnt: now.Counter,
 			})
 		} else if pre.Detail != now.Detail || pre.Counter != now.Counter {
@@ -398,8 +394,7 @@ func (m *PrivacyMemory) applyDiff(diff CounterMemoryDiff) {
 // ==================== IsolatedMemory ====================
 
 func (m *IsolatedMemory) allocStack() Ptr {
-	addr := nextIsoStackAddr
-	nextIsoStackAddr++
+	addr := nextIsoStackAddr.Add(1) - 1
 	m.Stack[addr] = struct {
 		Detail  int64
 		Counter int8
@@ -411,8 +406,7 @@ func (m *IsolatedMemory) allocStack() Ptr {
 }
 
 func (m *IsolatedMemory) allocHeap(size int64) Ptr {
-	addr := nextIsoHeapAddr
-	nextIsoHeapAddr++
+	addr := nextIsoHeapAddr.Add(1) - 1
 	m.Heap[addr] = struct {
 		Detail  []byte
 		Counter int8
@@ -521,8 +515,8 @@ func (m *IsolatedMemory) getDiff(oldMem *IsolatedMemory) CounterMemoryDiff {
 		pre, ok := oldMem.Stack[addr]
 		if !ok {
 			stackChanges = append(stackChanges, CounterStackDiff{
-				Addr: addr,
-				Now:  now.Detail,
+				Addr:   addr,
+				Now:    now.Detail,
 				NowCnt: now.Counter,
 			})
 		} else if pre.Detail != now.Detail || pre.Counter != now.Counter {

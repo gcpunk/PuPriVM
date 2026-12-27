@@ -2,6 +2,8 @@ package execute
 
 import (
 	"axe-cr/core/rustcli"
+	"fmt"
+	"os"
 	"path/filepath"
 )
 
@@ -13,6 +15,11 @@ type RsSp1Result struct {
 }
 
 func RsSp1only(compileDir, functionName, inputPath, mode, workDir string) (RsSp1Result, error) {
+	outputDir := filepath.Join(workDir, "execution_out")
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return RsSp1Result{}, fmt.Errorf("create execution output directory %q: %w", outputDir, err)
+	}
+
 	args := []string{
 		"--compile-dir", compileDir,
 		"--function-name", functionName,
@@ -26,7 +33,7 @@ func RsSp1only(compileDir, functionName, inputPath, mode, workDir string) (RsSp1
 		return RsSp1Result{}, err
 	}
 
-	basePath := filepath.Join(workDir, "execution_out")
+	basePath := outputDir
 	pvPath := filepath.Join(basePath, "pv.txt")
 	rpPath := filepath.Join(basePath, "report.json")
 	pfPath := filepath.Join(basePath, "proof.bin")

@@ -48,6 +48,10 @@ func NewEnvironment(
 		WorkDir: workDir,
 		Mode:    mode,
 	}
+	for name, function := range funcs {
+		meta := function
+		e.Funcs[name] = &meta
+	}
 
 	e.ReadInt64 = func(dataPosOnChain []byte) (int64, error) {
 		return bridge.ReadInt64(dataPosOnChain)
@@ -64,7 +68,11 @@ func NewEnvironment(
 	}
 
 	e.CallRS = func(funName string, ini map[int]int64, inb map[int][]byte, idx int8) (*execute.RsSp1Result, error) {
-		tv := funcs[funName].TargetVerify
+		function, ok := e.Funcs[funName]
+		if !ok || function == nil {
+			return nil, fmt.Errorf("function %q not found in environment", funName)
+		}
+		tv := function.TargetVerify
 		wkdir := filepath.Join(workDir, "function", fmt.Sprintf("%v_%v", funName, idx))
 		res, err := bridge.CallRS(exeDir, wkdir, funName, tv, ini, inb, mode)
 		if err != nil {
@@ -80,7 +88,11 @@ func NewEnvironment(
 	}
 
 	e.VerifyRS = func(funName string, idx int8) error {
-		tv := funcs[funName].TargetVerify
+		function, ok := e.Funcs[funName]
+		if !ok || function == nil {
+			return fmt.Errorf("function %q not found in environment", funName)
+		}
+		tv := function.TargetVerify
 
 		// rust verify program load ranDir for proof.bin, won't analyze higher file dir tree organization
 		ranDir := filepath.Join(workDir, "function", fmt.Sprintf("%v_%v", funName, idx))

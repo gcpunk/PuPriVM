@@ -1,7 +1,10 @@
 package vm
 
 import (
+	"axe-cr/core/config"
+	"axe-cr/core/execute"
 	"errors"
+	"sync"
 	"testing"
 )
 
@@ -97,5 +100,109 @@ func TestReplayAcceptsMatchingByteOutputAndRejectsMismatch(t *testing.T) {
 	var mismatch *ErrActualAndOriginOutputMismatchedBytes
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("Replay() error = %v, want output mismatch", err)
+	}
+}
+
+func TestMemoryAllocationsAreIndependentAcrossConcurrentVMs(t *testing.T) {
+	const vmCount = 24
+	errs := make(chan error, vmCount)
+	addresses := make(chan [2]int64, vmCount)
+	var wg sync.WaitGroup
+
+	for i := 0; i < vmCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes := []Code{
+				reliabilityCode(
+					OP_ALLOC,
+					[]ArgT{PUB_I64, PUB_I64, PUB_I64},
+					[]bool{false, true, true},
+					ArgContWrap{ArgContent: "first"},
+					ArgContWrap{ArgContentInt64IfSurface: int64(PUB_STACK)},
+					ArgContWrap{},
+				),
+				reliabilityCode(
+					OP_ALLOC,
+					[]ArgT{PUB_I64, PUB_I64, PUB_I64},
+					[]bool{false, true, true},
+					ArgContWrap{ArgContent: "second"},
+					ArgContWrap{ArgContentInt64IfSurface: int64(PUB_STACK)},
+					ArgContWrap{},
+				),
+			}
+			machine := NewExecuteVM(codes, nil, false, true, PublicInput{}, PrivateInput{}, nil)
+			if err, _ := machine.Run(); err != nil {
+				errs <- err
+				return
+			}
+			addresses <- [2]int64{
+				machine.Vars["first"].Pointer,
+				machine.Vars["second"].Pointer,
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	close(addresses)
+	for err := range errs {
+		t.Error(err)
+	}
+	seen := make(map[int64]struct{}, vmCount*2)
+	for pair := range addresses {
+		for _, addr := range pair {
+			if _, exists := seen[addr]; exists {
+				t.Errorf("duplicate stack address %d across concurrent VMs", addr)
+			}
+			seen[addr] = struct{}{}
+		}
+	}
+}
+
+func TestValidateInstructionRejectsWrappedAllocationType(t *testing.T) {
+	code := reliabilityCode(
+		OP_ALLOC,
+		[]ArgT{PUB_I64, PUB_I64, PUB_I64},
+		[]bool{false, true, true},
+		ArgContWrap{ArgContent: "allocated"},
+		ArgContWrap{ArgContentInt64IfSurface: 256},
+		ArgContWrap{},
+	)
+
+	if err, _ := validateInstruction(code); err == nil {
+		t.Fatal("validateInstruction() accepted an out-of-range allocation type")
+	}
+}
+
+func TestEnvironmentLoadsFunctionMetadataAndRejectsMissingResults(t *testing.T) {
+	env := NewEnvironment(
+		map[string]config.FunctionMeta{
+			"example": {TargetVerify: "sp1only"},
+		},
+		"",
+		t.TempDir(),
+		"core",
+	)
+	if meta := env.Funcs["example"]; meta == nil || meta.TargetVerify != "sp1only" {
+		t.Fatalf("function metadata = %v, want configured SP1 target", meta)
+	}
+
+	called := false
+	env.CallRS = func(string, map[int]int64, map[int][]byte, int8) (*execute.RsSp1Result, error) {
+		called = true
+		return nil, nil
+	}
+	code := reliabilityCode(
+		OP_CALL_RS,
+		[]ArgT{PUB_BYTES},
+		[]bool{true},
+		ArgContWrap{ArgContentBytesIfSurface: []byte("example__internal_0")},
+	)
+	machine := NewExecuteVM([]Code{code}, env, false, false, PublicInput{}, PrivateInput{}, nil)
+	err, _ := machine.Run()
+	var callErr *ErrCallFunctionFailed
+	if !called || !errors.As(err, &callErr) {
+		t.Fatalf("Run() error = %v, callback called = %t; want missing-result error", err, called)
 	}
 }

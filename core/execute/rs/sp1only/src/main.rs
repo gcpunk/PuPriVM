@@ -76,11 +76,12 @@ async fn run_prove(
     let rp_out:PathBuf = base.join("report.json");
     let pf_out:PathBuf = base.join("proof.bin");
     let vkey_out:PathBuf = base.join("vkey.txt");
+    fs::create_dir_all(&base)?;
 
     // 保存公开输出（十六进制）和执行报告（JSON）到文件
     let pv_text = hex::encode(public_values.as_slice());
     fs::write(pv_out, pv_text)?;
-    let rp_text = serde_json::to_string(&exec_report).unwrap_or_else(|_| format!("{:#?}", exec_report));
+    let rp_text = serde_json::to_string(&exec_report)?;
     fs::write(rp_out, rp_text)?;
 
     // 4. 根据模式生成证明

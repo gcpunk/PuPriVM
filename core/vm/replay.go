@@ -712,13 +712,16 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			// 提取数字
 			funCallIdx, err := strconv.Atoi(matches[1])
-			if err != nil {
+			if err != nil || funCallIdx > 127 {
 				return &ErrFuncNameInvalid{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
 			}
 
 			// 删除后缀，返回剩余部分
 			funName := re.ReplaceAllString(string(ins.ArgContent[0].ArgContentBytesIfSurface), "")
 
+			if vm.Env == nil || vm.Env.VerifyRS == nil {
+				return fmt.Errorf("RS function verifier is unavailable"), []TokPos{sourcePosCall}
+			}
 			err = vm.Env.VerifyRS(funName, int8(funCallIdx))
 			if err != nil {
 				return &ErrVerifyRS{

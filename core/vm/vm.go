@@ -174,11 +174,12 @@ func validateInstruction(ins Code) (error, []TokPos) {
 		return fmt.Errorf("opcode %d requires at least %d arguments, got %d", ins.OpCode.Code, required, len(ins.ArgContent)), []TokPos{ins.OpCode.TokenPos}
 	}
 	if ins.OpCode.Code == OP_ALLOC {
-		memType := PtrKind(ins.ArgContent[1].ArgContentInt64IfSurface)
+		rawMemType := ins.ArgContent[1].ArgContentInt64IfSurface
 		size := ins.ArgContent[2].ArgContentInt64IfSurface
-		if memType > ISOLATED_HEAP {
-			return &ErrUnsupportedMemType{MemType: memType}, []TokPos{ins.ArgContent[1].TokenPos}
+		if rawMemType < 0 || rawMemType > int64(ISOLATED_HEAP) {
+			return &ErrUnsupportedMemType{MemType: PtrKind(rawMemType)}, []TokPos{ins.ArgContent[1].TokenPos}
 		}
+		memType := PtrKind(rawMemType)
 		if (memType == PUB_HEAP || memType == PRIV_HEAP || memType == ISOLATED_HEAP) && size < 0 {
 			return fmt.Errorf("negative heap allocation size: %d", size), []TokPos{ins.ArgContent[2].TokenPos}
 		}
@@ -1063,9 +1064,9 @@ func (vm *VM) Run() (error, []TokPos) {
 			}
 			if tgtBlock.EndPC <= 0 {
 				return &ErrBlockNotClosed{
-						Label: labelSign,
-					}, []TokPos{
-						ins.ArgContent[0].TokenPos,
+					Label: labelSign,
+				}, []TokPos{
+					ins.ArgContent[0].TokenPos,
 				}
 			}
 			if tgtBlock.EndPC < tgtBlock.BeginPC {
@@ -1163,10 +1164,10 @@ func (vm *VM) Run() (error, []TokPos) {
 				}
 				if tgtBlock.EndPC <= 0 {
 					return &ErrBlockNotClosed{
-							Label: labelSign,
-						}, []TokPos{
-							ins.ArgContent[0].TokenPos,
-						}
+						Label: labelSign,
+					}, []TokPos{
+						ins.ArgContent[0].TokenPos,
+					}
 				}
 				if tgtBlock.EndPC < tgtBlock.BeginPC {
 					// （若编译期无误，这里永远不会到达）
@@ -1306,9 +1307,12 @@ func (vm *VM) Run() (error, []TokPos) {
 			if vm.Env == nil {
 				return &ErrFuncNotFound{Name: funName}, []TokPos{sourcePosCall}
 			}
-			req := vm.Env.Funcs[string(ins.ArgContent[0].ArgContentBytesIfSurface)]
+			req := vm.Env.Funcs[funName]
 			if req == nil {
-				return &ErrFuncNotFound{Name: string(ins.ArgContent[0].ArgContentBytesIfSurface)}, []TokPos{sourcePosCall}
+				return &ErrFuncNotFound{Name: funName}, []TokPos{sourcePosCall}
+			}
+			if vm.Env.CallRS == nil {
+				return fmt.Errorf("RS function caller is unavailable"), []TokPos{sourcePosCall}
 			}
 
 			// 检查参数 (没有输出参数，因为它是隐私内存，不需要显式赋值)是否符合函数调用要求
@@ -1347,20 +1351,20 @@ func (vm *VM) Run() (error, []TokPos) {
 							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
-					
+
 					inb[i] = val
 					continue
 				} else if r == "I64" {
 					// require for int64 (pub and priv is acceptable)
-					
+
 					var val int64
 					switch kind {
 					case PUB_STACK:
 						var ok bool
 						val, ok = vm.getInt64VarPub(ins.ArgContent[i+1].ArgContent)
-					if !ok {
-						return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
-					}
+						if !ok {
+							return &ErrVarNotFound{Name: ins.ArgContent[i+1].ArgContent}, []TokPos{sourcePosCall}
+						}
 					case PRIV_STACK:
 						var ok bool
 						val, ok = vm.getInt64VarPriv(ins.ArgContent[i+1].ArgContent)
@@ -1373,7 +1377,7 @@ func (vm *VM) Run() (error, []TokPos) {
 							Got:      fmt.Sprintf("%v", kind),
 						}, []TokPos{sourcePosCall}
 					}
-					
+
 					ini[i] = val
 					continue
 				} else {
@@ -1390,6 +1394,12 @@ func (vm *VM) Run() (error, []TokPos) {
 				return &ErrCallFunctionFailed{
 					FunName:  funName,
 					Detailed: fmt.Sprintf("%v", err),
+				}, []TokPos{sourcePosCall}
+			}
+			if result == nil {
+				return &ErrCallFunctionFailed{
+					FunName:  funName,
+					Detailed: "function caller returned no result",
 				}, []TokPos{sourcePosCall}
 			}
 
@@ -1566,7 +1576,7 @@ func (vm *VM) Run() (error, []TokPos) {
 }
 
 func (vm *VM) DynamicInjectCode(codes []Code) {
-	vm.Codes = codes 
+	vm.Codes = codes
 }
 
 func (vm *VM) extractArithmeticToken(ins Code, position int64) (int64, error, []TokPos, bool) {
@@ -1735,6 +1745,7 @@ func (vm *VM) getBytesVarPriv(name string) ([]byte, bool) {
 	}
 	return vm.PrivacyMem.readHeap(ptr)
 }
+
 /*
 // updateVarByIdentifier 设置变量值
 func (vm *VM) updateVarByIdentifier(name string, valIdentifier string) bool {
@@ -1777,7 +1788,7 @@ func (vm *VM) updateVarByIdentifier(name string, valIdentifier string) bool {
 		panic(fmt.Sprintf("unsupported ptr kind: %v", dataPtr.Kind))
 	}
 }
-	*/
+*/
 
 func (vm *VM) updateVarBySurfaceInt64Pub(name string, i int64) bool {
 	ptr, ok := vm.Vars[name]

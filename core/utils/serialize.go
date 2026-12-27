@@ -7,44 +7,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 func SerializeSP1input(ini map[int]int64, inb map[int][]byte, swkdir string) (string, error) {
-	// 构建参数列表
 	args := []string{"--swkdir", swkdir}
-
-	// 找出一共多少参数
-	maxIdx := 0
-	var intIdx []int
-	var byteIdx []int
-	for idx, _ := range ini {
-		if idx >= maxIdx {
-			maxIdx = idx
-		}
-		intIdx = append(intIdx, idx)
-		continue
+	inputArgs, err := serializeInputArgs(ini, inb)
+	if err != nil {
+		return "", err
 	}
-	for idx, _ := range inb {
-		if idx >= maxIdx {
-			maxIdx = idx
-		}
-		byteIdx = append(byteIdx, idx)
-		continue
-	}
-
-	for i := 1; i <= maxIdx; i++ {
-		for _, e := range intIdx {
-			if i == e {
-				// 第 i 参数为 int
-				args = append(args, "--int", strconv.FormatInt(ini[i], 10))
-				continue
-			}
-			// 为 bytes
-			args = append(args, "--byte", hex.EncodeToString(inb[i]))
-		}
+	args = append(args, inputArgs...)
+	if err := os.MkdirAll(swkdir, 0o755); err != nil {
+		return "", fmt.Errorf("create SP1 input work directory %q: %w", swkdir, err)
 	}
 
 	cmd := exec.Command("serializesp1in", args...)
@@ -59,11 +37,45 @@ func SerializeSP1input(ini map[int]int64, inb map[int][]byte, swkdir string) (st
 		return "", fmt.Errorf("failed to parse response: %w, output: %s", err, out)
 	}
 
-	if resp.Status == "error" {
-		return "", fmt.Errorf("serializesp1in error: %s", resp.Message)
+	if resp.Status != "success" {
+		return "", fmt.Errorf("serializesp1in returned status %q: %s", resp.Status, resp.Message)
+	}
+	if resp.Path == "" {
+		return "", fmt.Errorf("serializesp1in returned an empty input path")
 	}
 
 	return resp.Path, nil
+}
+
+func serializeInputArgs(ini map[int]int64, inb map[int][]byte) ([]string, error) {
+	intIndexes := make([]int, 0, len(ini))
+	byteIndexes := make([]int, 0, len(inb))
+	for idx := range ini {
+		if idx < 0 {
+			return nil, fmt.Errorf("negative SP1 input index %d", idx)
+		}
+		intIndexes = append(intIndexes, idx)
+	}
+	for idx := range inb {
+		if idx < 0 {
+			return nil, fmt.Errorf("negative SP1 input index %d", idx)
+		}
+		if _, exists := ini[idx]; exists {
+			return nil, fmt.Errorf("SP1 input index %d is assigned both int64 and bytes", idx)
+		}
+		byteIndexes = append(byteIndexes, idx)
+	}
+	sort.Ints(intIndexes)
+	sort.Ints(byteIndexes)
+
+	args := make([]string, 0, 2*(len(ini)+len(inb)))
+	for _, idx := range intIndexes {
+		args = append(args, "--int", strconv.FormatInt(ini[idx], 10))
+	}
+	for _, idx := range byteIndexes {
+		args = append(args, "--byte", hex.EncodeToString(inb[idx]))
+	}
+	return args, nil
 }
 
 // SerializeSP1output 解析完整的 SP1 输出（三次 commit）
@@ -126,6 +138,9 @@ func parseList(r *bytes.Reader) ([]PublicValue, error) {
 	if err := binary.Read(r, binary.LittleEndian, &totalLen); err != nil {
 		return nil, err
 	}
+	if uint64(totalLen) > uint64(r.Len()) {
+		return nil, fmt.Errorf("list length %d exceeds remaining input %d", totalLen, r.Len())
+	}
 
 	// 3. 读取所有元素数据
 	listData := make([]byte, totalLen)
@@ -167,6 +182,9 @@ func parseEncryptedList(r *bytes.Reader) ([][]byte, error) {
 	if err := binary.Read(r, binary.LittleEndian, &totalLen); err != nil {
 		return nil, err
 	}
+	if uint64(totalLen) > uint64(r.Len()) {
+		return nil, fmt.Errorf("list length %d exceeds remaining input %d", totalLen, r.Len())
+	}
 
 	// 3. 读取所有元素数据
 	listData := make([]byte, totalLen)
@@ -183,6 +201,9 @@ func parseEncryptedList(r *bytes.Reader) ([][]byte, error) {
 		var length uint32
 		if err := binary.Read(listReader, binary.LittleEndian, &length); err != nil {
 			return nil, err
+		}
+		if uint64(length) > uint64(listReader.Len()) {
+			return nil, fmt.Errorf("encrypted item length %d exceeds remaining list data %d", length, listReader.Len())
 		}
 
 		// 读取数据
@@ -215,6 +236,9 @@ func parseHashList(r *bytes.Reader) ([][32]byte, error) {
 	var totalLen uint32
 	if err := binary.Read(r, binary.LittleEndian, &totalLen); err != nil {
 		return nil, err
+	}
+	if uint64(totalLen) > uint64(r.Len()) {
+		return nil, fmt.Errorf("list length %d exceeds remaining input %d", totalLen, r.Len())
 	}
 
 	// 3. 读取所有元素数据
@@ -259,6 +283,9 @@ func parseSingleValue(r *bytes.Reader) (*PublicValue, error) {
 	var length uint32
 	if err := binary.Read(r, binary.LittleEndian, &length); err != nil {
 		return nil, err
+	}
+	if uint64(length) > uint64(r.Len()) {
+		return nil, fmt.Errorf("value length %d exceeds remaining input %d", length, r.Len())
 	}
 
 	// 3. 读取值数据
