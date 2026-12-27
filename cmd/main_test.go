@@ -23,19 +23,6 @@ func TestRunCLIReportsUnsupportedWorkflowsAsJSON(t *testing.T) {
 		functionDirs[name] = functionDir
 	}
 
-	programDir := t.TempDir()
-	sceFunctionDir := filepath.Join(programDir, "src", "functions", "cpp_fn")
-	if err := os.MkdirAll(sceFunctionDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(
-		filepath.Join(sceFunctionDir, "axe_fn.json"),
-		[]byte(`{"source_language":"cpp","target_vrf":"sp1only","function_name":"example"}`),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
-
 	tests := []struct {
 		name        string
 		args        []string
@@ -50,21 +37,6 @@ func TestRunCLIReportsUnsupportedWorkflowsAsJSON(t *testing.T) {
 			name:        "unsupported verification target",
 			args:        []string{"compile", "--fnpath", functionDirs["unsupported target"]},
 			wantMessage: "unsupported target verify: joltonly",
-		},
-		{
-			name:        "SCE compile identifies unsupported function",
-			args:        []string{"compile-sce", "--path", programDir},
-			wantMessage: `source language "cpp" with target "sp1only" is not implemented`,
-		},
-		{
-			name:        "SCE execution is not implemented",
-			args:        []string{"execute-sce"},
-			wantMessage: "execute-sce is not implemented",
-		},
-		{
-			name:        "SCE verification is not implemented",
-			args:        []string{"verify-sce"},
-			wantMessage: "verify-sce is not implemented",
 		},
 	}
 
@@ -119,4 +91,64 @@ func TestCompileKeepsSubprocessOutputOutOfJSON(t *testing.T) {
 	if result.Status != "success" {
 		t.Errorf("status = %q, want %q", result.Status, "success")
 	}
+}
+
+func TestVMProjectCLICompilesExecutesAndVerifiesTrace(t *testing.T) {
+	root := t.TempDir()
+	sourcePath := filepath.Join(root, "main.vm")
+	inputPath := filepath.Join(root, "input.json")
+	functionsDir := filepath.Join(root, "functions")
+	compileDir := filepath.Join(root, "compile")
+	executionDir := filepath.Join(root, "execute")
+	if err := os.MkdirAll(functionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, []byte("input value pub_i64 0\nalloc result pub_i64\nadd value 1 result\noutput result\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputPath, []byte(`{"public":{"int64":[41]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	compileOutput := runCLIOutput(t, []string{
+		"compile",
+		"--vm-source", sourcePath,
+		"--functions-dir", functionsDir,
+		"--wkdir", compileDir,
+	})
+	if compileOutput.Status != "success" {
+		t.Fatalf("compile status = %q, message = %q", compileOutput.Status, compileOutput.Message)
+	}
+
+	executeOutput := runCLIOutput(t, []string{
+		"execute",
+		"--program", compileDir,
+		"--in", inputPath,
+		"--wkdir", executionDir,
+	})
+	if executeOutput.Status != "success" {
+		t.Fatalf("execute status = %q, message = %q", executeOutput.Status, executeOutput.Message)
+	}
+
+	verifyOutput := runCLIOutput(t, []string{
+		"verify",
+		"--program", compileDir,
+		"--ewkdir", executionDir,
+	})
+	if verifyOutput.Status != "success" {
+		t.Fatalf("verify status = %q, message = %q", verifyOutput.Status, verifyOutput.Message)
+	}
+}
+
+func runCLIOutput(t *testing.T, args []string) Output {
+	t.Helper()
+	var output bytes.Buffer
+	if err := runCLI(args, &output); err != nil {
+		t.Fatalf("runCLI(%v) error = %v; output: %s", args, err, output.String())
+	}
+	var result Output
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatalf("decode runCLI(%v) output: %v; output: %s", args, err, output.String())
+	}
+	return result
 }

@@ -76,20 +76,8 @@ func (vm *VM) Replay() (error, []TokPos) {
 		}
 
 		switch ins.OpCode.Code {
-		case OP_READ:
-			// todo：复杂度原因暂时禁用 RW 操作
-
-			vm.PC++
-			vm.Lines++
-
 		case OP_INPUT:
 			// 开头标志性语句，无实际语义
-
-			vm.PC++
-			vm.Lines++
-
-		case OP_WRITE:
-			// todo：复杂度原因暂时禁用 RW 操作
 
 			vm.PC++
 			vm.Lines++
@@ -741,16 +729,6 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			vm.PC++
 			vm.Lines++
-		case OP_CALL_C:
-			// todo 忽略
-			vm.PC++
-			vm.Lines++
-
-		case OP_CALL_CPP:
-			// todo 忽略
-			vm.PC++
-			vm.Lines++
-
 		default:
 			return &ErrUnknownOpcode{Opcode: int(ins.OpCode.Code)}, []TokPos{ins.OpCode.TokenPos}
 		}

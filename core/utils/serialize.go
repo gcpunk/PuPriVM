@@ -14,6 +14,7 @@ import (
 	"strings"
 )
 
+// SerializeSP1input 调用外部序列化工具生成 SP1 输入文件。
 func SerializeSP1input(ini map[int]int64, inb map[int][]byte, swkdir string) (string, error) {
 	args := []string{"--swkdir", swkdir}
 	inputArgs, err := serializeInputArgs(ini, inb)

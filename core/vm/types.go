@@ -4,12 +4,17 @@ const INTERNAL_PUB_VAR_IN_SIGN string = "__internal_pub_in_"
 const INTERNAL_PRIV_VAR_IN_SIGN string = "__internal_priv_in_"
 const INTERNAL_EXPR_SIGN string = "__internal_expr_"
 const INTERNAL_PUB_VAR_OUT_SIGN string = "__internal_pub_out_"
+const INTERNAL_PUB_I64_VAR_IN_SIGN string = "__internal_pub_i64_in_"
+const INTERNAL_PUB_BYTES_VAR_IN_SIGN string = "__internal_pub_bytes_in_"
+const INTERNAL_PRIV_I64_VAR_IN_SIGN string = "__internal_priv_i64_in_"
+const INTERNAL_PRIV_BYTES_VAR_IN_SIGN string = "__internal_priv_bytes_in_"
 
+// Code is one VM instruction with typed arguments and source-token positions.
 type Code struct {
 	OpCode       OpWrap
 	ArgType      []ArgTypeWrap
-	IsArgSurface []IsSurfaceWrap // to assert is surface value
-	ArgContent   []ArgContWrap   // if IsArgSurface is true, it's surface value; else it's var name
+	IsArgSurface []IsSurfaceWrap
+	ArgContent   []ArgContWrap
 }
 
 type OpWrap struct {
@@ -39,58 +44,23 @@ type ArgT byte
 type Op byte
 
 const (
-	/*
-		Interact with Chain token
-	*/
-	OP_READ Op = iota
-	OP_INPUT
-	OP_WRITE
-	OP_OUTPUT
-
-	/*
-		Manage PubMemory Token
-	*/
-	OP_ALLOC
-	OP_UPDATE
-	OP_DROP
-
-	/*
-		Arithmetic Operation Token
-	*/
-	OP_ADD
-	OP_SUB
-	OP_MUL
-	OP_DIV
-
-	/*
-		Equal Operation Token
-	*/
-	OP_EQ_INT
-	OP_EQ_BYTES
-
-	/*
-		Compare Operation Token
-	*/
-	OP_LARGE_INT
-
-	/*
-		Jump and Judge Token
-	*/
-	OP_JMP
-	OP_IF
-
-	/*
-		Block Token
-	*/
-	OP_BEGIN
-	OP_END
-
-	/*
-		Call function Token
-	*/
-	OP_CALL_RS
-	OP_CALL_C
-	OP_CALL_CPP
+	OP_INPUT     Op = 1
+	OP_OUTPUT    Op = 3
+	OP_ALLOC     Op = 4
+	OP_UPDATE    Op = 5
+	OP_DROP      Op = 6
+	OP_ADD       Op = 7
+	OP_SUB       Op = 8
+	OP_MUL       Op = 9
+	OP_DIV       Op = 10
+	OP_EQ_INT    Op = 11
+	OP_EQ_BYTES  Op = 12
+	OP_LARGE_INT Op = 13
+	OP_JMP       Op = 14
+	OP_IF        Op = 15
+	OP_BEGIN     Op = 16
+	OP_END       Op = 17
+	OP_CALL_RS   Op = 18
 )
 
 const (
@@ -130,8 +100,8 @@ type Ptr struct {
 }
 
 type PublicInput struct {
-	Int64 []int64
-	Bytes [][]byte
+	Int64 []int64  `json:"int64,omitempty"`
+	Bytes [][]byte `json:"bytes,omitempty"`
 }
 
 // PrivateInput is the same as the PublicInput,

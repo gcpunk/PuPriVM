@@ -14,6 +14,7 @@ type RsSp1Result struct {
 	VkeyPath string
 }
 
+// RsSp1only 执行一个 SP1-only 函数，并返回 execution_out 下的产物路径。
 func RsSp1only(compileDir, functionName, inputPath, mode, workDir string) (RsSp1Result, error) {
 	outputDir := filepath.Join(workDir, "execution_out")
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {

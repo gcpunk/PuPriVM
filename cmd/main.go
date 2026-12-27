@@ -4,6 +4,7 @@ import (
 	"axe-cr/core/compile"
 	"axe-cr/core/config"
 	"axe-cr/core/execute"
+	"axe-cr/core/project"
 	"axe-cr/core/verify"
 	"encoding/json"
 	"fmt"
@@ -40,9 +41,9 @@ func main() {
 
 func runCLI(args []string, out io.Writer) error {
 	rootCmd := &cobra.Command{
-		Use:           "axe",
-		Short:         "A toolchain for AXE program.",
-		Long:          "A toolchain for the AXE Smart Contract Programming Language.",
+		Use:           "puprivm",
+		Short:         "Compile, execute, and verify PuPriVM programs.",
+		Long:          "A self-designed VM with execution traces and SP1-backed verification.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -53,9 +54,6 @@ func runCLI(args []string, out io.Writer) error {
 	rootCmd.AddCommand(compileCmd())
 	rootCmd.AddCommand(executeCmd())
 	rootCmd.AddCommand(verifyCmd())
-	rootCmd.AddCommand(sceCompileCmd())
-	rootCmd.AddCommand(sceExecuteCmd())
-	rootCmd.AddCommand(sceVerifyCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		if outputErr := writeOutput(out, "error", err.Error(), nil); outputErr != nil {
@@ -95,15 +93,45 @@ func compileCmd() *cobra.Command {
 	var (
 		functionPath string
 		workDir      string
+		vmSource     string
+		functionsDir string
 	)
 
 	cmd := &cobra.Command{
-		Use:     "compile",
-		Short:   "compile your function to executable files.",
-		Long:    "compile a supported function to executable files.",
-		Example: "axe compile --fnpath ./my_func -w ./workdir",
-		Args:    cobra.NoArgs,
+		Use:   "compile",
+		Short: "compile a VM project or standalone SP1 function.",
+		Long:  "Compile VM assembly and all SP1 functions in project mode, or one standalone SP1 function.",
+		Example: "puprivm compile --vm-source ./project/main.vm --functions-dir ./project/src/functions -w ./compile_workdir\n" +
+			"puprivm compile --fnpath ./my_func -w ./compile_workdir",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if vmSource != "" || functionsDir != "" {
+				if cmd.Flags().Changed("fnpath") {
+					return fmt.Errorf("--fnpath cannot be combined with --vm-source or --functions-dir")
+				}
+				if vmSource == "" || functionsDir == "" {
+					return fmt.Errorf("--vm-source and --functions-dir must be provided together")
+				}
+				sourcePath, err := absolutePath(vmSource)
+				if err != nil {
+					return err
+				}
+				sourceFunctionsDir, err := absolutePath(functionsDir)
+				if err != nil {
+					return err
+				}
+				outputDir, err := absolutePath(workDir)
+				if err != nil {
+					return err
+				}
+				programPath, err := project.Compile(sourcePath, sourceFunctionsDir, outputDir)
+				if err != nil {
+					return err
+				}
+				return writeOutput(cmd.OutOrStdout(), "success", "VM and SP1 functions compiled", map[string]string{
+					"program_path": programPath,
+				})
+			}
 			fnPath, err := absolutePath(functionPath)
 			if err != nil {
 				return err
@@ -124,6 +152,8 @@ func compileCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
 	cmd.Flags().StringVarP(&workDir, "wkdir", "w", "./compile_workdir", "path to the workdir to save results")
+	cmd.Flags().StringVar(&vmSource, "vm-source", "", "path to the VM assembly source")
+	cmd.Flags().StringVar(&functionsDir, "functions-dir", "", "directory containing Rust/SP1 function projects")
 
 	return cmd
 }
@@ -134,15 +164,42 @@ func executeCmd() *cobra.Command {
 		functionPath string
 		inputPath    string
 		wkdir        string
+		programPath  string
 	)
 
 	cmd := &cobra.Command{
-		Use:     "execute",
-		Short:   "execute function in local.",
-		Long:    "execute function in local, this should be used by worker nodes, or test builder.",
-		Example: "axe execute --cwkdir ./compile_workdir --fnpath ./my_func -i ./input.bin -w ./workdir",
-		Args:    cobra.NoArgs,
+		Use:   "execute",
+		Short: "execute a VM project or standalone SP1 function.",
+		Long:  "Run a compiled VM project and save its trace, or execute one standalone SP1 function.",
+		Example: "puprivm execute --program ./compile_workdir --in ./input.json -w ./execute_workdir\n" +
+			"puprivm execute --cwkdir ./compile_workdir --fnpath ./my_func -i ./input.bin -w ./execute_workdir",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if programPath != "" {
+				if cmd.Flags().Changed("fnpath") || cmd.Flags().Changed("cwkdir") {
+					return fmt.Errorf("--program cannot be combined with --fnpath or --cwkdir")
+				}
+				compiledProgram, err := absolutePath(programPath)
+				if err != nil {
+					return err
+				}
+				inputFile, err := absolutePath(inputPath)
+				if err != nil {
+					return err
+				}
+				outputDir, err := absolutePath(wkdir)
+				if err != nil {
+					return err
+				}
+				result, err := project.Execute(compiledProgram, inputFile, outputDir)
+				if err != nil {
+					return err
+				}
+				return writeOutput(cmd.OutOrStdout(), "success", "VM execution completed", map[string]interface{}{
+					"trace_path": result.TracePath,
+					"vm_steps":   result.Steps,
+				})
+			}
 			fnPath, err := absolutePath(functionPath)
 			if err != nil {
 				return err
@@ -182,6 +239,7 @@ func executeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
 	cmd.Flags().StringVarP(&inputPath, "in", "i", "", "optional path to input file")
 	cmd.Flags().StringVarP(&wkdir, "wkdir", "w", "./execute_workdir", "path to the workdir to save results")
+	cmd.Flags().StringVar(&programPath, "program", "", "compiled VM project directory or program.json")
 
 	return cmd
 }
@@ -191,15 +249,34 @@ func verifyCmd() *cobra.Command {
 		cwkdir       string
 		ewkdir       string
 		functionPath string
+		programPath  string
 	)
 
 	cmd := &cobra.Command{
-		Use:     "verify",
-		Short:   "verify function execute result.",
-		Long:    "verify function execute result, this should be used by verify nodes, or caller.",
-		Example: "axe verify --cwkdir ./compile_workdir --ewkdir ./execute_workdir --fnpath ./my_func",
-		Args:    cobra.NoArgs,
+		Use:   "verify",
+		Short: "verify a VM trace and its SP1 proofs or a standalone SP1 result.",
+		Long:  "Replay and verify every reached SP1 call in project mode, or verify one standalone SP1 result.",
+		Example: "puprivm verify --program ./compile_workdir --ewkdir ./execute_workdir\n" +
+			"puprivm verify --cwkdir ./compile_workdir --ewkdir ./execute_workdir --fnpath ./my_func",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if programPath != "" {
+				if cmd.Flags().Changed("fnpath") || cmd.Flags().Changed("cwkdir") {
+					return fmt.Errorf("--program cannot be combined with --fnpath or --cwkdir")
+				}
+				compiledProgram, err := absolutePath(programPath)
+				if err != nil {
+					return err
+				}
+				executionDir, err := absolutePath(ewkdir)
+				if err != nil {
+					return err
+				}
+				if err := project.Verify(compiledProgram, executionDir); err != nil {
+					return err
+				}
+				return writeOutput(cmd.OutOrStdout(), "success", "VM trace and SP1 proofs verified", nil)
+			}
 			fnPath, err := absolutePath(functionPath)
 			if err != nil {
 				return err
@@ -226,78 +303,7 @@ func verifyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cwkdir, "cwkdir", "./compile_workdir", "path to workdir to compile result")
 	cmd.Flags().StringVar(&ewkdir, "ewkdir", "./execute_workdir", "path to workdir to execute result")
 	cmd.Flags().StringVar(&functionPath, "fnpath", "./my_func", "path to the function")
-
-	return cmd
-}
-
-func sceCompileCmd() *cobra.Command {
-	var (
-		programPath string
-		wkdir       string
-	)
-
-	cmd := &cobra.Command{
-		Use:     "compile-sce",
-		Short:   "compile supported functions in an SCE program.",
-		Long:    "compile the supported functions in an SCE program; entry compilation is not implemented.",
-		Example: "axe compile-sce -p ./my_program -w ./sce_compile_workdir",
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			projectDir, err := absolutePath(programPath)
-			if err != nil {
-				return err
-			}
-			outputDir, err := absolutePath(wkdir)
-			if err != nil {
-				return err
-			}
-			if err := compile.SceFunctions(projectDir, outputDir); err != nil {
-				return fmt.Errorf("failed to compile inside functions: %w", err)
-			}
-			return writeOutput(cmd.OutOrStdout(), "success", "compile successfully!", nil)
-		},
-	}
-
-	cmd.Flags().StringVarP(&programPath, "path", "p", "./my_program", "path to your sce program")
-	cmd.Flags().StringVarP(&wkdir, "wkdir", "w", "./sce_compile_workdir", "path to workdir to save compile result")
-
-	return cmd
-}
-
-func sceExecuteCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:     "execute-sce",
-		Short:   "execute the whole sce program.",
-		Long:    "execute the whole sce program; this workflow is not implemented yet.",
-		Example: "axe execute-sce",
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return fmt.Errorf("execute-sce is not implemented")
-		},
-	}
-}
-
-func sceVerifyCmd() *cobra.Command {
-	var (
-		programPath  string
-		programName  string
-		targetVerify string
-	)
-
-	cmd := &cobra.Command{
-		Use:     "verify-sce",
-		Short:   "verify the whole sce program.",
-		Long:    "verify the whole sce program; this workflow is not implemented yet.",
-		Example: "axe verify-sce",
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return fmt.Errorf("verify-sce is not implemented")
-		},
-	}
-
-	cmd.Flags().StringVarP(&programPath, "path", "p", "", "path to your sce program")
-	cmd.Flags().StringVarP(&programName, "name", "n", "", "your program name")
-	cmd.Flags().StringVar(&targetVerify, "targetvrf", "", "target platform for verification")
+	cmd.Flags().StringVar(&programPath, "program", "", "compiled VM project directory or program.json")
 
 	return cmd
 }

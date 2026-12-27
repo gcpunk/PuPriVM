@@ -6,7 +6,7 @@ type Response struct {
 	Path    string `json:"path,omitempty"`
 }
 
-// 类型常量
+// SP1 提交值的类型标识和列表标识。
 const (
 	TypeInt64 = 0x00
 	TypeBytes = 0x01

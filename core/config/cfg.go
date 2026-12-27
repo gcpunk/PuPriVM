@@ -13,17 +13,17 @@ type AxeFunctionConfig struct {
 	ProveType      string `json:"prove_type"`
 }
 
-// AxeProjectConfig represents the project-level configuration (axe.json at the program root).
-type AxeProjectConfig struct {
-	ProgramName string `json:"program_name"`
+type AxeFunctionMeta struct {
+	ReqInput []string `json:"req_input"`
 }
 
+// FunctionMeta 描述 VM 调用外部函数所需的最少元数据。
 type FunctionMeta struct {
-	ReqInput     []string `json:"req_input"`
-	TargetVerify string   `json:"target_verify"`
+	ReqInput  []string `json:"req_input"`
+	ProveType string   `json:"prove_type,omitempty"`
 }
 
-// LoadFunctionConfig reads the axe.json configuration for a specific function.
+// LoadFunctionConfig reads the axe_fn.json configuration for a function.
 func LoadFunctionConfig(functionPath string) (*AxeFunctionConfig, error) {
 	cfgPath := filepath.Join(functionPath, "axe_fn.json")
 	cfgBytes, err := os.ReadFile(cfgPath)
@@ -38,17 +38,16 @@ func LoadFunctionConfig(functionPath string) (*AxeFunctionConfig, error) {
 	return &cfg, nil
 }
 
-// LoadProjectConfig reads the project-level axe.json.
-func LoadProjectConfig(programPath string) (*AxeProjectConfig, error) {
-	cfgPath := filepath.Join(programPath, "axe_pkg.json")
+// LoadFunctionMeta reads the VM call signature from axe_meta.json.
+func LoadFunctionMeta(functionPath string) (*AxeFunctionMeta, error) {
+	cfgPath := filepath.Join(functionPath, "axe_meta.json")
 	cfgBytes, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return nil, err
 	}
-	var cfg AxeProjectConfig
-	err = json.Unmarshal(cfgBytes, &cfg)
-	if err != nil {
+	var meta AxeFunctionMeta
+	if err := json.Unmarshal(cfgBytes, &meta); err != nil {
 		return nil, err
 	}
-	return &cfg, nil
+	return &meta, nil
 }

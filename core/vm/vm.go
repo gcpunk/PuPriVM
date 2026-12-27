@@ -48,7 +48,7 @@ type VM struct {
 	inputsLoaded bool
 }
 
-// NewExecuteVM 创建一个 VM，初始化内存与变量表
+// NewExecuteVM 创建执行 VM，并初始化各类内存、变量表和轨迹容器。
 func NewExecuteVM(
 	code []Code,
 	env *Environment,
@@ -89,16 +89,24 @@ func (vm *VM) loadInputs() (error, []TokPos) {
 
 	// 处理公共输入 Bytes
 	for i, pubIn := range vm.PubIn.Bytes {
-		name := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
-		_ = vm.allocVar(name, PUB_HEAP, int64(len(pubIn)))
+		name := fmt.Sprintf("%s%d", INTERNAL_PUB_BYTES_VAR_IN_SIGN, i)
+		ptr := vm.allocVar(name, PUB_HEAP, int64(len(pubIn)))
+		legacyName := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
+		if _, exists := vm.Vars[legacyName]; !exists {
+			vm.Vars[legacyName] = ptr
+		}
 		if !vm.updateVarBySurfaceBytesPub(name, pubIn) {
 			return &ErrUpdateVarBySurfaceBytes{VarName: name, Surface: pubIn}, nil
 		}
 	}
 	// 处理公共输入 int64
 	for i, pubIn := range vm.PubIn.Int64 {
-		name := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
-		_ = vm.allocVar(name, PUB_STACK, 0)
+		name := fmt.Sprintf("%s%d", INTERNAL_PUB_I64_VAR_IN_SIGN, i)
+		ptr := vm.allocVar(name, PUB_STACK, 0)
+		legacyName := fmt.Sprintf("%s%d", INTERNAL_PUB_VAR_IN_SIGN, i)
+		if _, exists := vm.Vars[legacyName]; !exists {
+			vm.Vars[legacyName] = ptr
+		}
 		if !vm.updateVarBySurfaceInt64Pub(name, pubIn) {
 			return &ErrUpdateVarBySurfaceInt64{VarName: name, Surface: pubIn}, nil
 		}
@@ -106,16 +114,24 @@ func (vm *VM) loadInputs() (error, []TokPos) {
 
 	// 处理隐私输入 Bytes
 	for i, privIn := range vm.PrivIn.Bytes {
-		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
-		_ = vm.allocVar(name, PRIV_HEAP, int64(len(privIn)))
+		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_BYTES_VAR_IN_SIGN, i)
+		ptr := vm.allocVar(name, PRIV_HEAP, int64(len(privIn)))
+		legacyName := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
+		if _, exists := vm.Vars[legacyName]; !exists {
+			vm.Vars[legacyName] = ptr
+		}
 		if !vm.updateVarBySurfaceBytesPriv(name, privIn) {
 			return &ErrUpdateVarBySurfaceBytes{VarName: name, Surface: privIn}, nil
 		}
 	}
 	// 处理隐私输入 int64
 	for i, privIn := range vm.PrivIn.Int64 {
-		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
-		_ = vm.allocVar(name, PRIV_STACK, 0)
+		name := fmt.Sprintf("%s%d", INTERNAL_PRIV_I64_VAR_IN_SIGN, i)
+		ptr := vm.allocVar(name, PRIV_STACK, 0)
+		legacyName := fmt.Sprintf("%s%d", INTERNAL_PRIV_VAR_IN_SIGN, i)
+		if _, exists := vm.Vars[legacyName]; !exists {
+			vm.Vars[legacyName] = ptr
+		}
 		if !vm.updateVarBySurfaceInt64Priv(name, privIn) {
 			return &ErrUpdateVarBySurfaceInt64{VarName: name, Surface: privIn}, nil
 		}
@@ -187,6 +203,7 @@ func validateInstruction(ins Code) (error, []TokPos) {
 	return nil, nil
 }
 
+// Run executes the VM instruction stream and records memory diffs when tracing is enabled.
 func (vm *VM) Run() (error, []TokPos) {
 	if err, positions := vm.loadInputs(); err != nil {
 		return err, positions
@@ -222,93 +239,6 @@ func (vm *VM) Run() (error, []TokPos) {
 
 		// todo : fmt 和 types 由 compiler 保证
 		switch ins.OpCode.Code {
-		case OP_READ:
-			/*
-				Code{
-					OpCode:       OpWrap{OP_READ,TokPos{..}},
-					ArgType:      []ArgTypeWrap{..},
-					IsArgSurface: []IsSurfaceWrap{..},
-					ArgContent:   []ArgContWrap{..},
-				}
-			*/
-
-			// todo：复杂度原因暂时禁用 RW 操作
-
-			// uncomment to enable read operation
-			/*
-				pos_, ok := vm.getBytesVar(ins.ArgIdentifier[0])
-				if !ok {
-					sourcePos := vm.OriginPos[vm.PC][4]
-					return &ErrVarNotFound{Name: ins.ArgIdentifier[0]}, []TokenPos{sourcePos}
-				}
-
-				dataPtr, ok := vm.Vars[ins.ArgIdentifier[1]]
-				if !ok {
-					sourcePos := vm.OriginPos[vm.PC][5]
-					return &ErrPtrNotFound{Name: ins.ArgIdentifier[1]}, []TokenPos{sourcePos}
-				}
-
-				okPtr, ok := vm.Vars[ins.ArgIdentifier[2]]
-				if !ok {
-					sourcePos := vm.OriginPos[vm.PC][6]
-					return &ErrPtrNotFound{Name: ins.ArgIdentifier[2]}, []TokenPos{sourcePos}
-				}
-				if okPtr.Kind != Stack {
-					sourcePos := vm.OriginPos[vm.PC][6]
-					return &ErrTypeMismatch{Expected: "int64", Got: "bytes"}, []TokenPos{sourcePos}
-				}
-
-				if dataPtr.Kind == Stack {
-					data, err := vm.Env.ReadInt64(pos_)
-					if err != nil {
-						// 更新 ok 为 false
-						ok := vm.updateVarBySurfaceInt64(ins.ArgIdentifier[2], 0)
-						if !ok {
-							sourcePos := vm.OriginPos[vm.PC][5]
-							return &ErrUpdateVarBySurfaceInt64{
-								VarName: ins.ArgIdentifier[2],
-								Surface: 0,
-							}, []TokenPos{sourcePos}
-						}
-					}
-
-					err = vm.irUpdaterInt64(data, ins)
-					if err != nil {
-						sourcePos := vm.OriginPos[vm.PC][5]
-						return &ErrRead{
-							Pos: pos_,
-							Err: err,
-						}, []TokenPos{sourcePos}
-					}
-				} else {
-					data, err := vm.Env.ReadBytes(pos_)
-					if err != nil {
-						// 更新 ok 为 false
-						ok := vm.updateVarBySurfaceInt64(ins.ArgIdentifier[2], 0)
-						if !ok {
-							sourcePos := vm.OriginPos[vm.PC][5]
-							return &ErrUpdateVarBySurfaceInt64{
-								VarName: ins.ArgIdentifier[2],
-								Surface: 0,
-							}, []TokenPos{sourcePos}
-						}
-					}
-
-					err = vm.irUpdaterBytes(data, ins)
-					if err != nil {
-						sourcePos := vm.OriginPos[vm.PC][5]
-						return &ErrRead{
-							Pos: pos_,
-							Err: err,
-						}, []TokenPos{sourcePos}
-					}
-				}
-
-			*/
-
-			vm.PC++
-			vm.Lines++
-
 		case OP_INPUT:
 			/*
 				Code{
@@ -320,74 +250,6 @@ func (vm *VM) Run() (error, []TokPos) {
 			*/
 
 			// 开头标志性语句，无实际语义
-
-			vm.PC++
-			vm.Lines++
-
-		case OP_WRITE:
-			/*
-				Code{
-					OpCode:       OpWrap{OP_WRITE,TokPos{..}},
-					ArgType:      []ArgTypeWrap{..},
-					IsArgSurface: []IsSurfaceWrap{..},
-					ArgContent:   []ArgContWrap{..},
-				}
-			*/
-
-			// todo：复杂度原因暂时禁用 RW 操作
-
-			// uncomment to enable write operation
-			/*
-				pos_, ok := vm.getBytesVar(ins.ArgIdentifier[0])
-				if !ok {
-					sourcePos := vm.OriginPos[vm.PC][4]
-					return &ErrVarNotFound{Name: ins.ArgIdentifier[0]}, []TokenPos{sourcePos}
-				}
-
-				dataPtr, ok := vm.Vars[ins.ArgIdentifier[1]]
-				if !ok {
-					sourcePos := vm.OriginPos[vm.PC][5]
-					return &ErrVarNotFound{Name: ins.ArgIdentifier[1]}, []TokenPos{sourcePos}
-				}
-
-				if dataPtr.Kind == Stack {
-					data, ok := vm.getInt64Var(ins.ArgIdentifier[1])
-					if !ok {
-						sourcePos := vm.OriginPos[vm.PC][5]
-						return &ErrVarNotFound{Name: ins.ArgIdentifier[1]}, []TokenPos{sourcePos}
-					}
-					err := vm.Env.WriteInt64(pos_, data)
-					if err != nil {
-						// 更新 ok 为 false
-						ok := vm.updateVarBySurfaceInt64(ins.ArgIdentifier[2], 0)
-						if !ok {
-							sourcePos := vm.OriginPos[vm.PC][5]
-							return &ErrUpdateVarBySurfaceInt64{
-								VarName: ins.ArgIdentifier[2],
-								Surface: 0,
-							}, []TokenPos{sourcePos}
-						}
-					}
-				} else {
-					data, ok := vm.getBytesVar(ins.ArgIdentifier[1])
-					if !ok {
-						sourcePos := vm.OriginPos[vm.PC][5]
-						return &ErrVarNotFound{Name: ins.ArgIdentifier[1]}, []TokenPos{sourcePos}
-					}
-					err := vm.Env.WriteBytes(pos_, data)
-					if err != nil {
-						// 更新 ok 为 false
-						ok := vm.updateVarBySurfaceInt64(ins.ArgIdentifier[2], 0)
-						if !ok {
-							sourcePos := vm.OriginPos[vm.PC][5]
-							return &ErrUpdateVarBySurfaceInt64{
-								VarName: ins.ArgIdentifier[2],
-								Surface: 0,
-							}, []TokenPos{sourcePos}
-						}
-					}
-				}
-			*/
 
 			vm.PC++
 			vm.Lines++
@@ -548,11 +410,11 @@ func (vm *VM) Run() (error, []TokPos) {
 						VarName: varName,
 					}, []TokPos{ins.ArgContent[0].TokenPos}
 				case ISO_I64:
-					// iso mem only write at rust / c / cpp function call with zkvm to storage vm runtime data
+					// Isolation memory is written only by external function results.
 					// （若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
 					return &ErrIsolationMemInaccessible{VarName: varName}, []TokPos{ins.ArgContent[0].TokenPos}
 				case ISO_BYTES:
-					// iso mem only write at rust / c / cpp function call with zkvm to storage vm runtime data
+					// Isolation memory is written only by external function results.
 					// （若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
 					return &ErrIsolationMemInaccessible{VarName: varName}, []TokPos{ins.ArgContent[0].TokenPos}
 				default:
@@ -660,11 +522,11 @@ func (vm *VM) Run() (error, []TokPos) {
 						VarName: varName,
 					}, []TokPos{ins.ArgContent[0].TokenPos}
 				case ISO_I64:
-					// iso mem only write at rust / c / cpp function call with zkvm to storage vm runtime data
+					// Isolation memory is written only by external function results.
 					// （若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
 					return &ErrIsolationMemInaccessible{VarName: varName}, []TokPos{ins.ArgContent[0].TokenPos}
 				case ISO_BYTES:
-					// iso mem only write at rust / c / cpp function call with zkvm to storage vm runtime data
+					// Isolation memory is written only by external function results.
 					// （若编译期无误，这里永远不会到达，写这里违背了编译期严格确定类型和内存问题的原则，但起到消除警告的作用）
 					return &ErrIsolationMemInaccessible{VarName: varName}, []TokPos{ins.ArgContent[0].TokenPos}
 				default:
@@ -1542,16 +1404,6 @@ func (vm *VM) Run() (error, []TokPos) {
 			vm.PC++
 			vm.Lines++
 
-		case OP_CALL_C:
-			// todo 忽略
-			vm.PC++
-			vm.Lines++
-
-		case OP_CALL_CPP:
-			// todo 忽略
-			vm.PC++
-			vm.Lines++
-
 		default:
 			return &ErrUnknownOpcode{Opcode: int(ins.OpCode.Code)}, []TokPos{ins.OpCode.TokenPos}
 		}
@@ -1575,6 +1427,7 @@ func (vm *VM) Run() (error, []TokPos) {
 	return nil, []TokPos{}
 }
 
+// DynamicInjectCode replaces the VM instruction stream at runtime.
 func (vm *VM) DynamicInjectCode(codes []Code) {
 	vm.Codes = codes
 }

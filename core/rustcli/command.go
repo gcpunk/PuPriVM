@@ -12,11 +12,13 @@ const (
 	VerifySP1OnlyCommand  = "vrfrssp1only"
 )
 
+// commandResponse 是外部 Rust 工具返回的统一状态格式。
 type commandResponse struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
 }
 
+// RunStatus 执行外部命令，并要求其返回 JSON success 状态。
 func RunStatus(command string, args ...string) error {
 	cmd := exec.Command(command, args...)
 	output, err := cmd.Output()

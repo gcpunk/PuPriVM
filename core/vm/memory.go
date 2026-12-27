@@ -17,7 +17,7 @@ type PubMemory struct {
 	Heap  map[int64][]byte
 }
 
-// PrivacyMemory keeps a counter that ensures data can be only updated one time
+// PrivacyMemory keeps private values and enforces one-time updates with a counter.
 type PrivacyMemory struct {
 	Stack map[int64]struct {
 		Detail  int64

@@ -178,14 +178,14 @@ func TestValidateInstructionRejectsWrappedAllocationType(t *testing.T) {
 func TestEnvironmentLoadsFunctionMetadataAndRejectsMissingResults(t *testing.T) {
 	env := NewEnvironment(
 		map[string]config.FunctionMeta{
-			"example": {TargetVerify: "sp1only"},
+			"example": {ReqInput: []string{"I64"}},
 		},
 		"",
 		t.TempDir(),
 		"core",
 	)
-	if meta := env.Funcs["example"]; meta == nil || meta.TargetVerify != "sp1only" {
-		t.Fatalf("function metadata = %v, want configured SP1 target", meta)
+	if meta := env.Funcs["example"]; meta == nil || len(meta.ReqInput) != 1 || meta.ReqInput[0] != "I64" {
+		t.Fatalf("function metadata = %v, want configured input signature", meta)
 	}
 
 	called := false
@@ -193,13 +193,24 @@ func TestEnvironmentLoadsFunctionMetadataAndRejectsMissingResults(t *testing.T) 
 		called = true
 		return nil, nil
 	}
-	code := reliabilityCode(
-		OP_CALL_RS,
-		[]ArgT{PUB_BYTES},
-		[]bool{true},
-		ArgContWrap{ArgContentBytesIfSurface: []byte("example__internal_0")},
-	)
-	machine := NewExecuteVM([]Code{code}, env, false, false, PublicInput{}, PrivateInput{}, nil)
+	codes := []Code{
+		reliabilityCode(
+			OP_ALLOC,
+			[]ArgT{PUB_I64, PUB_I64, PUB_I64},
+			[]bool{false, true, true},
+			ArgContWrap{ArgContent: "input"},
+			ArgContWrap{ArgContentInt64IfSurface: int64(PUB_STACK)},
+			ArgContWrap{},
+		),
+		reliabilityCode(
+			OP_CALL_RS,
+			[]ArgT{PUB_BYTES, PUB_I64},
+			[]bool{true, false},
+			ArgContWrap{ArgContentBytesIfSurface: []byte("example__internal_0")},
+			ArgContWrap{ArgContent: "input"},
+		),
+	}
+	machine := NewExecuteVM(codes, env, false, false, PublicInput{}, PrivateInput{}, nil)
 	err, _ := machine.Run()
 	var callErr *ErrCallFunctionFailed
 	if !called || !errors.As(err, &callErr) {
