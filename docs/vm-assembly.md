@@ -31,11 +31,23 @@ output NAME [NAME...]
 ```
 
 `TYPE` is `pub_i64`, `pub_bytes`, `priv_i64`, `priv_bytes`, `iso_i64`, or
-`iso_bytes`. Heap types (`*_bytes`) require a non-negative size; stack types
-do not take a size. `update` and `output` currently support public variables
-only. Integer and byte comparisons require a public `pub_i64` result variable.
-Operands can be matching public variables or literals of the expected type.
-Byte literals use double quotes, for example `"hello world"`.
+`iso_bytes`. These map to signed 64-bit stack values or byte-slice heap values
+in public (`Pub`), private (`Priv`), and isolated (`Iso`) memory. Heap types
+(`*_bytes`) require a non-negative size representable by the platform; stack
+types do not take a size.
+
+The compiler checks variable declaration, value type, memory mode, and
+instruction arity. `update` and `output` support public variables only.
+Arithmetic, conditions, and comparisons currently read public values only;
+`call_rs` accepts public or private values but not isolated values. Isolated
+memory is reserved for VM-managed data and cannot be read or updated by DSL
+instructions. Integer and byte comparisons require a public `pub_i64` result
+variable. Operands must match the instruction's value type. Byte literals use
+double quotes, for example `"hello world"`.
+
+The compiler also rejects literal division by zero, non-boolean literal `if`
+conditions, nested blocks, and malformed block-label structure or references
+before runtime.
 
 An `input` line without operands is a no-op marker. To declare a VM input for
 use by later instructions, write `input NAME TYPE INDEX`, for example

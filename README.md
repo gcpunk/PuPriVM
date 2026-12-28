@@ -48,8 +48,8 @@ go build -o puprivm ./cmd
 
 完整参数和产物说明见 [CLI 工作流](docs/cli-workflows.md) 和
 [VM 汇编文档](docs/vm-assembly.md)。公开值提交格式见
-[公开值提交标准](examples/simple/src/functions/about_commit.md)。示例项目位于
-`examples/simple/`。
+[公开值提交标准](examples/simple/src/functions/about_commit.md)。SP1 函数和
+VM 调用的端到端示例见 [examples/sp1-call](examples/sp1-call/README.md)。
 
 ## 主要目录
 

@@ -171,3 +171,124 @@ func TestCompileEmitsSourcePositionsAndRSCall(t *testing.T) {
 		t.Fatalf("compiled call surface flags = %+v, want [true false]", call.IsArgSurface)
 	}
 }
+
+func TestCompileSupportsAllTypedMemoryModes(t *testing.T) {
+	tests := []struct {
+		name    string
+		memType string
+		argType vm.ArgT
+		ptrKind vm.PtrKind
+		size    string
+	}{
+		{name: "public int64", memType: "pub_i64", argType: vm.PUB_I64, ptrKind: vm.PUB_STACK},
+		{name: "public bytes", memType: "pub_bytes", argType: vm.PUB_BYTES, ptrKind: vm.PUB_HEAP, size: "4"},
+		{name: "private int64", memType: "priv_i64", argType: vm.PRIV_I64, ptrKind: vm.PRIV_STACK},
+		{name: "private bytes", memType: "priv_bytes", argType: vm.PRIV_BYTES, ptrKind: vm.PRIV_HEAP, size: "4"},
+		{name: "isolated int64", memType: "iso_i64", argType: vm.ISO_I64, ptrKind: vm.ISOLATED_STACK},
+		{name: "isolated bytes", memType: "iso_bytes", argType: vm.ISO_BYTES, ptrKind: vm.ISOLATED_HEAP, size: "4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := "alloc value " + tt.memType
+			if tt.size != "" {
+				source += " " + tt.size
+			}
+			code, err := Compile(source + "\ndrop value\n")
+			if err != nil {
+				t.Fatalf("Compile() error = %v", err)
+			}
+			if got := code[1].ArgType[0].Type; got != tt.argType {
+				t.Fatalf("dropped value type = %v, want %v", got, tt.argType)
+			}
+			if got := vm.PtrKind(code[0].ArgContent[1].ArgContentInt64IfSurface); got != tt.ptrKind {
+				t.Fatalf("allocated pointer kind = %v, want %v", got, tt.ptrKind)
+			}
+			allocation := vm.NewExecuteVM(code[:1], nil, false, false, vm.PublicInput{}, vm.PrivateInput{}, nil)
+			if err, _ := allocation.Run(); err != nil {
+				t.Fatalf("Run(alloc) error = %v", err)
+			}
+			if got := allocation.Vars["value"].Kind; got != tt.ptrKind {
+				t.Fatalf("runtime pointer kind = %v, want %v", got, tt.ptrKind)
+			}
+			machine := vm.NewExecuteVM(code, nil, false, false, vm.PublicInput{}, vm.PrivateInput{}, nil)
+			if err, _ := machine.Run(); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if _, exists := machine.Vars["value"]; exists {
+				t.Fatal("drop left the variable allocated")
+			}
+		})
+	}
+}
+
+func TestCompileTypesPublicAndPrivateInputs(t *testing.T) {
+	source := `
+input public_count pub_i64 0
+input public_data pub_bytes 0
+input private_count priv_i64 0
+input private_data priv_bytes 0
+call_rs hash__internal_0 public_count public_data private_count private_data
+`
+	code, err := Compile(source)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	call := code[len(code)-1]
+	want := []vm.ArgT{vm.PUB_BYTES, vm.PUB_I64, vm.PUB_BYTES, vm.PRIV_I64, vm.PRIV_BYTES}
+	if len(call.ArgType) != len(want) {
+		t.Fatalf("call argument types = %v, want %v", call.ArgType, want)
+	}
+	for i, argType := range want {
+		if call.ArgType[i].Type != argType {
+			t.Errorf("call argument %d type = %v, want %v", i, call.ArgType[i].Type, argType)
+		}
+	}
+}
+
+func TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		line   int64
+	}{
+		{name: "private update", source: "alloc secret priv_i64\nupdate secret 1\n", line: 2},
+		{name: "isolated update", source: "alloc value iso_bytes 4\nupdate value \"data\"\n", line: 2},
+		{name: "private arithmetic", source: "alloc secret priv_i64\nalloc result pub_i64\nadd secret 1 result\n", line: 3},
+		{name: "isolated byte comparison", source: "alloc data iso_bytes 4\nalloc result pub_i64\neq_bytes data \"data\" result\n", line: 3},
+		{name: "isolated input", source: "input hidden iso_i64 0\n", line: 1},
+		{name: "literal division by zero", source: "alloc result pub_i64\ndiv 12 0 result\n", line: 2},
+		{name: "invalid literal condition", source: "if 2 7\n", line: 1},
+		{name: "unmatched end", source: "end 7\n", line: 1},
+		{name: "unmatched begin", source: "input\nbegin 7\n", line: 2},
+		{name: "begin as first instruction", source: "begin 7\nend 7\n", line: 1},
+		{name: "undefined jump target", source: "jmp 7\n", line: 1},
+		{name: "jump before label registration", source: "input\njmp 7\nbegin 7\nend 7\n", line: 2},
+		{name: "duplicate block label", source: "input\nbegin 7\nend 7\nbegin 7\nend 7\n", line: 4},
+		{name: "mismatched block labels", source: "input\nbegin 7\nend 8\n", line: 3},
+		{name: "nested blocks", source: "input\nbegin 7\nbegin 8\nend 8\nend 7\n", line: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Compile(tt.source)
+			var compileErr *CompileError
+			if !errors.As(err, &compileErr) {
+				t.Fatalf("Compile() error = %v, want CompileError", err)
+			}
+			if compileErr.Position.Line != tt.line {
+				t.Fatalf("error position = %+v, want line %d", compileErr.Position, tt.line)
+			}
+		})
+	}
+}
+
+func TestCompileRejectsOutOfRangeIntegerLiteral(t *testing.T) {
+	_, err := Compile("alloc value pub_i64\nupdate value 9223372036854775808\n")
+	var compileErr *CompileError
+	if !errors.As(err, &compileErr) {
+		t.Fatalf("Compile() error = %v, want CompileError", err)
+	}
+	if compileErr.Position.Line != 2 || compileErr.Position.Col <= 0 {
+		t.Fatalf("error position = %+v, want line 2 and positive column", compileErr.Position)
+	}
+}

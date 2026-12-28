@@ -1,0 +1,6 @@
+{
+  "source_language": "rs",
+  "target_vrf": "sp1only",
+  "function_name": "add_payload_len",
+  "prove_type": "PLONK"
+}

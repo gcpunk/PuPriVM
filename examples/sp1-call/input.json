@@ -1,0 +1,10 @@
+{
+  "public": {
+    "int64": [7],
+    "bytes": ["aGVsbG8="]
+  },
+  "private": {
+    "int64": [],
+    "bytes": []
+  }
+}

@@ -104,6 +104,9 @@ func Compile(source string) ([]vm.Code, error) {
 			c.output = true
 		}
 	}
+	if err := validateControlFlow(code); err != nil {
+		return nil, err
+	}
 	return code, nil
 }
 
@@ -174,6 +177,9 @@ func (c *compiler) compileAlloc(tokens []token) (vm.Code, bool, error) {
 		}
 		if size < 0 {
 			return vm.Code{}, false, compileError(tokens[3], "heap allocation size cannot be negative")
+		}
+		if size > int64(^uint(0)>>1) {
+			return vm.Code{}, false, compileError(tokens[3], "heap allocation size is out of range")
 		}
 	}
 
@@ -325,6 +331,9 @@ func (c *compiler) compileIntegerOperation(tokens []token, op vm.Op) (vm.Code, b
 	if err != nil {
 		return vm.Code{}, false, err
 	}
+	if op == vm.OP_DIV && right.surface && right.content.ArgContentInt64IfSurface == 0 {
+		return vm.Code{}, false, compileError(tokens[2], "division by zero")
+	}
 	if err := requireIdentifier(tokens[3]); err != nil {
 		return vm.Code{}, false, err
 	}
@@ -380,6 +389,11 @@ func (c *compiler) compileIf(tokens []token) (vm.Code, bool, error) {
 	condition, err := c.parseOperand(tokens[1], vm.PUB_I64)
 	if err != nil {
 		return vm.Code{}, false, err
+	}
+	if condition.surface &&
+		condition.content.ArgContentInt64IfSurface != 0 &&
+		condition.content.ArgContentInt64IfSurface != 1 {
+		return vm.Code{}, false, compileError(tokens[1], "if condition must be 0 or 1")
 	}
 	label, err := parseInteger(tokens[2])
 	if err != nil {
@@ -469,6 +483,9 @@ func (c *compiler) parseOperand(input token, expected vm.ArgT) (operand, error) 
 				content: vm.ArgContWrap{ArgContentInt64IfSurface: value},
 			}, nil
 		}
+		if looksLikeInteger(input.text) {
+			return operand{}, compileError(input, "invalid int64 value %q", input.text)
+		}
 	}
 
 	if input.quoted {
@@ -488,6 +505,17 @@ func (c *compiler) parseOperand(input token, expected vm.ArgT) (operand, error) 
 		argType: value.argType,
 		content: vm.ArgContWrap{ArgContent: value.runtimeName},
 	}, nil
+}
+
+func looksLikeInteger(value string) bool {
+	if value == "" {
+		return false
+	}
+	start := 0
+	if value[0] == '+' || value[0] == '-' {
+		start = 1
+	}
+	return start < len(value) && value[start] >= '0' && value[start] <= '9'
 }
 
 func appendOperand(code *vm.Code, argType vm.ArgT, surface bool, content vm.ArgContWrap, pos vm.TokPos) {
@@ -563,6 +591,84 @@ func typeName(argType vm.ArgT) string {
 	default:
 		return fmt.Sprintf("type_%d", argType)
 	}
+}
+
+func validateControlFlow(code []vm.Code) error {
+	type block struct {
+		label vm.ArgContWrap
+		pos   vm.TokPos
+	}
+	type labelDefinition struct {
+		instructionAt int
+	}
+	type labelReference struct {
+		label         int64
+		pos           vm.TokPos
+		instructionAt int
+	}
+	var stack []block
+	labels := make(map[int64]labelDefinition)
+	var references []labelReference
+
+	for instructionAt, instruction := range code {
+		op := instruction.OpCode.Code
+		switch op {
+		case vm.OP_BEGIN:
+			label := instruction.ArgContent[0]
+			value := label.ArgContentInt64IfSurface
+			if instructionAt == 0 {
+				return compileError(token{pos: instruction.OpCode.TokenPos}, "begin cannot be the first instruction")
+			}
+			if len(stack) > 0 {
+				return compileError(token{pos: label.TokenPos}, "nested blocks are not supported")
+			}
+			if _, exists := labels[value]; exists {
+				return compileError(token{pos: label.TokenPos}, "block label %d is already defined", value)
+			}
+			labels[value] = labelDefinition{instructionAt: instructionAt}
+			stack = append(stack, block{label: label, pos: label.TokenPos})
+		case vm.OP_END:
+			label := instruction.ArgContent[0]
+			if len(stack) == 0 {
+				return compileError(token{pos: label.TokenPos}, "end label %d has no matching begin", label.ArgContentInt64IfSurface)
+			}
+			open := stack[len(stack)-1]
+			if open.label.ArgContentInt64IfSurface != label.ArgContentInt64IfSurface {
+				return compileError(
+					token{pos: label.TokenPos},
+					"end label %d does not match open block label %d",
+					label.ArgContentInt64IfSurface,
+					open.label.ArgContentInt64IfSurface,
+				)
+			}
+			stack = stack[:len(stack)-1]
+		case vm.OP_JMP:
+			label := instruction.ArgContent[0]
+			references = append(references, labelReference{
+				label: label.ArgContentInt64IfSurface, pos: label.TokenPos, instructionAt: instructionAt,
+			})
+		case vm.OP_IF:
+			label := instruction.ArgContent[1]
+			references = append(references, labelReference{
+				label: label.ArgContentInt64IfSurface, pos: label.TokenPos, instructionAt: instructionAt,
+			})
+		}
+	}
+
+	if len(stack) > 0 {
+		open := stack[len(stack)-1]
+		return compileError(token{pos: open.pos}, "begin label %d has no matching end", open.label.ArgContentInt64IfSurface)
+	}
+	for _, reference := range references {
+		definition, exists := labels[reference.label]
+		if !exists {
+			return compileError(token{pos: reference.pos}, "block label %d is not defined", reference.label)
+		}
+		if definition.instructionAt > reference.instructionAt {
+			return compileError(token{pos: reference.pos}, "block label %d has not been registered yet", reference.label)
+		}
+	}
+	return nil
 }
 
 func tokenize(line string, lineNumber int64) ([]token, error) {

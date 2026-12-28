@@ -1,0 +1,4 @@
+input amount pub_i64 0
+input payload pub_bytes 0
+call_rs add_payload_len__internal_0 amount payload
+output amount payload

@@ -73,6 +73,50 @@ func TestCompileBuildsVMAndEverySP1Function(t *testing.T) {
 	}
 }
 
+func TestSP1CallExampleIsConsistent(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "sp1-call")
+	source, err := os.ReadFile(filepath.Join(root, "main.vm"))
+	if err != nil {
+		t.Fatalf("read example VM source: %v", err)
+	}
+	code, err := compiler.Compile(string(source))
+	if err != nil {
+		t.Fatalf("compile example VM source: %v", err)
+	}
+
+	functionDir := filepath.Join(root, "functions", "add_payload_len")
+	functionConfig, err := config.LoadFunctionConfig(functionDir)
+	if err != nil {
+		t.Fatalf("load example function config: %v", err)
+	}
+	if functionConfig.SourceLanguage != "rs" ||
+		functionConfig.TargetVerify != "sp1only" ||
+		functionConfig.FunctionName != "add_payload_len" {
+		t.Fatalf("example function config = %+v", functionConfig)
+	}
+	meta, err := config.LoadFunctionMeta(functionDir)
+	if err != nil {
+		t.Fatalf("load example function metadata: %v", err)
+	}
+	reqInput, err := normalizeInputs(meta.ReqInput)
+	if err != nil {
+		t.Fatalf("normalize example function inputs: %v", err)
+	}
+	bundle := Bundle{
+		Version: programVersion,
+		Code:    code,
+		Functions: map[string]config.FunctionMeta{
+			functionConfig.FunctionName: {
+				ReqInput:  reqInput,
+				ProveType: functionConfig.ProveType,
+			},
+		},
+	}
+	if err := validateBundle(bundle); err != nil {
+		t.Fatalf("validate example program bundle: %v", err)
+	}
+}
+
 func TestVerifyReplaysVMAndVerifiesReachedSP1Calls(t *testing.T) {
 	root := t.TempDir()
 	compileDir := filepath.Join(root, "build")
