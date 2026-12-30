@@ -166,10 +166,35 @@ func Execute(programPath, inputPath, workDir string) (ExecutionResult, error) {
 	if err, positions := machine.Run(); err != nil {
 		return ExecutionResult{}, locatedError("execute VM", err, positions)
 	}
+	redactPrivateTrace(machine.Traces)
 	if err := writeJSONAtomic(tracePath, machine.Traces); err != nil {
 		return ExecutionResult{}, fmt.Errorf("write VM trace: %w", err)
 	}
 	return ExecutionResult{TracePath: tracePath, Steps: machine.Lines}, nil
+}
+
+func redactPrivateTrace(traces map[int64]vm.TraceStep) {
+	for line, step := range traces {
+		redacted := &vm.CounterMemoryDiff{}
+		if step.Priv != nil {
+			for _, change := range step.Priv.StackChanges {
+				redacted.StackChanges = append(redacted.StackChanges, vm.CounterStackDiff{
+					Addr:   change.Addr,
+					PreCnt: change.PreCnt,
+					NowCnt: change.NowCnt,
+				})
+			}
+			for _, change := range step.Priv.HeapChanges {
+				redacted.HeapChanges = append(redacted.HeapChanges, vm.CounterHeapDiff{
+					Addr:   change.Addr,
+					PreCnt: change.PreCnt,
+					NowCnt: change.NowCnt,
+				})
+			}
+		}
+		step.Priv = redacted
+		traces[line] = step
+	}
 }
 
 // Verify replays the VM trace and verifies each SP1 call reached by that trace.
@@ -259,6 +284,9 @@ func validateBundle(bundle Bundle) error {
 	}
 	if len(bundle.Code) == 0 {
 		return fmt.Errorf("compiled program contains no VM instructions")
+	}
+	if err := vm.ValidateCode(bundle.Code); err != nil {
+		return fmt.Errorf("invalid VM bytecode: %w", err)
 	}
 	for functionName, meta := range bundle.Functions {
 		if functionName == "" || functionName == "." || functionName == ".." ||

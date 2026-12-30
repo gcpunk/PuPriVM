@@ -36,8 +36,13 @@ async fn run_verify(
     function_name: &str,
 ) -> Result<()> {
     let pf_path: PathBuf = execution_dir.join("execution_out").join("proof.bin");
+    let pv_path: PathBuf = execution_dir.join("execution_out").join("pv.txt");
 
     let proof = sp1_sdk::SP1ProofWithPublicValues::load(pf_path)?;
+    let expected_public_values = hex::decode(fs::read_to_string(pv_path)?.trim())?;
+    if proof.public_values.as_slice() != expected_public_values.as_slice() {
+        anyhow::bail!("public-values file does not match the values embedded in the proof");
+    }
     let elf_bytes = fs::read(compile_dir.join("elf-compilation").join("riscv64im-succinct-zkvm-elf").join("release").join(function_name))?;
 
     let client = ProverClient::from_env().await;

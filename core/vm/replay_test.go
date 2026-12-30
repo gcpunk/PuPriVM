@@ -241,6 +241,84 @@ func TestReplayRejectsTamperedArithmeticResult(t *testing.T) {
 	}
 }
 
+func TestReplayRejectsTamperedComparisonResults(t *testing.T) {
+	tests := []struct {
+		name     string
+		op       Op
+		argTypes []ArgT
+		aInt     int64
+		bInt     int64
+		aBytes   []byte
+		bBytes   []byte
+	}{
+		{
+			name:     "integer equality",
+			op:       OP_EQ_INT,
+			argTypes: []ArgT{PUB_I64, PUB_I64, PUB_I64},
+			aInt:     3,
+			bInt:     3,
+		},
+		{
+			name:     "byte equality",
+			op:       OP_EQ_BYTES,
+			argTypes: []ArgT{PUB_BYTES, PUB_BYTES, PUB_I64},
+			aBytes:   []byte("same"),
+			bBytes:   []byte("same"),
+		},
+		{
+			name:     "integer greater-than",
+			op:       OP_LARGE_INT,
+			argTypes: []ArgT{PUB_I64, PUB_I64, PUB_I64},
+			aInt:     4,
+			bInt:     2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const resultName = "result"
+			left := ArgContWrap{ArgContentInt64IfSurface: tt.aInt}
+			right := ArgContWrap{ArgContentInt64IfSurface: tt.bInt}
+			if tt.op == OP_EQ_BYTES {
+				left = ArgContWrap{ArgContentBytesIfSurface: tt.aBytes}
+				right = ArgContWrap{ArgContentBytesIfSurface: tt.bBytes}
+			}
+			code := []Code{
+				reliabilityCode(
+					OP_ALLOC,
+					[]ArgT{PUB_I64, PUB_I64, PUB_I64},
+					[]bool{false, true, true},
+					ArgContWrap{ArgContent: resultName},
+					ArgContWrap{ArgContentInt64IfSurface: int64(PUB_STACK)},
+					ArgContWrap{},
+				),
+				reliabilityCode(
+					tt.op,
+					tt.argTypes,
+					[]bool{true, true, false},
+					left,
+					right,
+					ArgContWrap{ArgContent: resultName},
+				),
+			}
+			executor := NewExecuteVM(code, nil, false, true, PublicInput{}, PrivateInput{}, nil)
+			if err, _ := executor.Run(); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			trace := executor.Traces[2]
+			trace.Pub.StackChanges[0].Now++
+			executor.Traces[2] = trace
+
+			replay := NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
+			replay.Traces = executor.Traces
+			err, _ := replay.Replay()
+			var arithmeticErr *ErrArithmetic
+			if !errors.As(err, &arithmeticErr) {
+				t.Fatalf("Replay() error = %v, want ErrArithmetic", err)
+			}
+		})
+	}
+}
+
 func TestReplayWithoutTraceModeIsNoop(t *testing.T) {
 	replay := NewReplayVM(nil, false, false, nil, PublicInput{}, PrivateInput{}, nil)
 	if err, positions := replay.Replay(); err != nil || len(positions) != 0 {

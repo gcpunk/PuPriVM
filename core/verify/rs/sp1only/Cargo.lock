@@ -5163,6 +5163,7 @@ dependencies = [
  "anyhow",
  "clap",
  "env_logger",
+ "hex",
  "serde_json",
  "sp1-sdk",
  "tokio",

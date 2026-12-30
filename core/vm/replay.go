@@ -400,9 +400,9 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
-			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
-			if !ok {
-				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
+			givenRes, ok := vm.getInt64VarPub(resVarName)
+			if !ok || givenRes != res {
+				return &ErrArithmetic{Operation: "eq_int", Err: errors.New("eq_int result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++
@@ -444,9 +444,9 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
-			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
-			if !ok {
-				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
+			givenRes, ok := vm.getInt64VarPub(resVarName)
+			if !ok || givenRes != res {
+				return &ErrArithmetic{Operation: "eq_bytes", Err: errors.New("eq_bytes result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++
@@ -487,9 +487,9 @@ func (vm *VM) Replay() (error, []TokPos) {
 
 			// verify that replay res and given res are the same
 			resVarName := ins.ArgContent[2].ArgContent
-			ok = vm.updateVarBySurfaceInt64Pub(resVarName, res)
-			if !ok {
-				return &ErrVarNotFound{Name: resVarName}, []TokPos{ins.ArgContent[2].TokenPos}
+			givenRes, ok := vm.getInt64VarPub(resVarName)
+			if !ok || givenRes != res {
+				return &ErrArithmetic{Operation: "large_int", Err: errors.New("large_int result not match")}, []TokPos{ins.ArgContent[2].TokenPos}
 			}
 
 			vm.PC++

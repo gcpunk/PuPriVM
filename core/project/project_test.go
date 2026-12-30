@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,109 @@ func TestSP1CallExampleIsConsistent(t *testing.T) {
 	}
 	if err := validateBundle(bundle); err != nil {
 		t.Fatalf("validate example program bundle: %v", err)
+	}
+}
+
+func TestExecuteRedactsPrivateValuesAndTraceStillReplays(t *testing.T) {
+	root := t.TempDir()
+	code, err := compiler.Compile(
+		"input secret_count priv_i64 0\n" +
+			"input secret_data priv_bytes 0\n" +
+			"drop secret_count\n" +
+			"drop secret_data\n",
+	)
+	if err != nil {
+		t.Fatalf("compile source: %v", err)
+	}
+	programPath := filepath.Join(root, ProgramFileName)
+	bundle := Bundle{Version: programVersion, Code: code, Functions: map[string]config.FunctionMeta{}}
+	if err := writeJSONAtomic(programPath, bundle); err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+
+	const privateCount int64 = 987654321012345678
+	inputPath := filepath.Join(root, "input.json")
+	if err := writeJSONAtomic(inputPath, Inputs{
+		Private: vm.PrivateInput{
+			Int64: []int64{privateCount},
+			Bytes: [][]byte{[]byte("do-not-write-private-input-to-trace")},
+		},
+	}); err != nil {
+		t.Fatalf("write inputs: %v", err)
+	}
+
+	executionDir := filepath.Join(root, "execution")
+	result, err := Execute(programPath, inputPath, executionDir)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	traceData, err := os.ReadFile(result.TracePath)
+	if err != nil {
+		t.Fatalf("read trace: %v", err)
+	}
+	if strings.Contains(string(traceData), "do-not-write-private-input-to-trace") ||
+		strings.Contains(string(traceData), "987654321012345678") {
+		t.Fatal("persisted trace contains a private input value")
+	}
+	var traces map[int64]vm.TraceStep
+	if err := json.Unmarshal(traceData, &traces); err != nil {
+		t.Fatalf("decode trace: %v", err)
+	}
+	for line, step := range traces {
+		if step.Priv == nil {
+			t.Fatalf("trace step %d has no private-memory metadata", line)
+		}
+		for _, change := range step.Priv.StackChanges {
+			if change.Pre != 0 || change.Now != 0 {
+				t.Fatalf("trace step %d contains a private stack value: %+v", line, change)
+			}
+		}
+		for _, change := range step.Priv.HeapChanges {
+			if len(change.Pre) != 0 || len(change.Now) != 0 {
+				t.Fatalf("trace step %d contains private heap bytes", line)
+			}
+		}
+	}
+	if err := Verify(programPath, executionDir); err != nil {
+		t.Fatalf("Verify() with redacted private trace error = %v", err)
+	}
+}
+
+func TestLoadRejectsMalformedBytecode(t *testing.T) {
+	tests := []struct {
+		name string
+		code []vm.Code
+	}{
+		{
+			name: "short arithmetic instruction",
+			code: []vm.Code{{
+				OpCode:       vm.OpWrap{Code: vm.OP_ADD},
+				ArgType:      []vm.ArgTypeWrap{{Type: vm.PUB_I64}},
+				IsArgSurface: []vm.IsSurfaceWrap{{IsSurface: true}},
+				ArgContent:   []vm.ArgContWrap{{ArgContentInt64IfSurface: 1}},
+			}},
+		},
+		{
+			name: "invalid output type",
+			code: []vm.Code{{
+				OpCode:       vm.OpWrap{Code: vm.OP_OUTPUT},
+				ArgType:      []vm.ArgTypeWrap{{Type: vm.PRIV_I64}},
+				IsArgSurface: []vm.IsSurfaceWrap{{IsSurface: false}},
+				ArgContent:   []vm.ArgContWrap{{ArgContent: "secret"}},
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			programPath := filepath.Join(t.TempDir(), ProgramFileName)
+			bundle := Bundle{Version: programVersion, Code: tt.code, Functions: map[string]config.FunctionMeta{}}
+			if err := writeJSONAtomic(programPath, bundle); err != nil {
+				t.Fatalf("write bundle: %v", err)
+			}
+			if _, _, err := Load(programPath); err == nil {
+				t.Fatal("Load() accepted malformed bytecode")
+			}
+		})
 	}
 }
 

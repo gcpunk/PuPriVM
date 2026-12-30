@@ -67,7 +67,9 @@ Execution writes the VM execution trace to `<wkdir>/trace.json`. Verification
 replays that trace and verifies the SP1 proof for each `call_rs` instruction
 reached during the replay. Functions not called on that execution path are
 compiled but have no proof to verify. A failed replay or SP1 verifier returns
-an error.
+an error. Persisted traces omit private-memory values while retaining the
+metadata needed for replay. SP1 verification also checks that `pv.txt` matches
+the public values embedded in the proof before accepting the proof.
 
 ### Single-function workflow
 

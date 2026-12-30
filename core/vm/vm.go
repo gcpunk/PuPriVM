@@ -177,17 +177,26 @@ func validateInstruction(ins Code) (error, []TokPos) {
 		}, positions
 	}
 
-	required := 0
+	minimum, maximum := 0, 0
 	switch ins.OpCode.Code {
 	case OP_ALLOC, OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_EQ_INT, OP_EQ_BYTES, OP_LARGE_INT:
-		required = 3
+		minimum, maximum = 3, 3
 	case OP_UPDATE, OP_IF:
-		required = 2
-	case OP_DROP, OP_JMP, OP_BEGIN, OP_END, OP_CALL_RS:
-		required = 1
+		minimum, maximum = 2, 2
+	case OP_DROP, OP_JMP, OP_BEGIN, OP_END:
+		minimum, maximum = 1, 1
+	case OP_INPUT:
+	case OP_OUTPUT, OP_CALL_RS:
+		minimum = 1
+		maximum = -1
+	default:
+		return &ErrUnknownOpcode{Opcode: int(ins.OpCode.Code)}, []TokPos{ins.OpCode.TokenPos}
 	}
-	if len(ins.ArgContent) < required {
-		return fmt.Errorf("opcode %d requires at least %d arguments, got %d", ins.OpCode.Code, required, len(ins.ArgContent)), []TokPos{ins.OpCode.TokenPos}
+	if len(ins.ArgContent) < minimum || (maximum >= 0 && len(ins.ArgContent) > maximum) {
+		if minimum == maximum {
+			return fmt.Errorf("opcode %d requires %d arguments, got %d", ins.OpCode.Code, minimum, len(ins.ArgContent)), []TokPos{ins.OpCode.TokenPos}
+		}
+		return fmt.Errorf("opcode %d has invalid argument count %d", ins.OpCode.Code, len(ins.ArgContent)), []TokPos{ins.OpCode.TokenPos}
 	}
 	if ins.OpCode.Code == OP_ALLOC {
 		rawMemType := ins.ArgContent[1].ArgContentInt64IfSurface
@@ -201,6 +210,184 @@ func validateInstruction(ins Code) (error, []TokPos) {
 		}
 	}
 	return nil, nil
+}
+
+var callRSNamePattern = regexp.MustCompile(`^.+__internal_([0-9]+)$`)
+
+// ValidateCode checks serialized VM code before it is trusted by project loading.
+func ValidateCode(code []Code) error {
+	type block struct {
+		label int64
+		pos   TokPos
+	}
+	type labelReference struct {
+		label         int64
+		instructionAt int
+		pos           TokPos
+	}
+	var stack []block
+	labels := make(map[int64]int)
+	var references []labelReference
+
+	for pc, instruction := range code {
+		if err, _ := validateInstruction(instruction); err != nil {
+			return fmt.Errorf("instruction %d: %w", pc, err)
+		}
+		if err := validateInstructionShape(instruction); err != nil {
+			return fmt.Errorf("instruction %d: %w", pc, err)
+		}
+
+		switch instruction.OpCode.Code {
+		case OP_BEGIN:
+			label := instruction.ArgContent[0]
+			value := label.ArgContentInt64IfSurface
+			if pc == 0 {
+				return fmt.Errorf("instruction %d: begin cannot be the first instruction", pc)
+			}
+			if len(stack) != 0 {
+				return fmt.Errorf("instruction %d: nested blocks are not supported", pc)
+			}
+			if _, exists := labels[value]; exists {
+				return fmt.Errorf("instruction %d: block label %d is already defined", pc, value)
+			}
+			labels[value] = pc
+			stack = append(stack, block{label: value, pos: label.TokenPos})
+		case OP_END:
+			label := instruction.ArgContent[0]
+			if len(stack) == 0 {
+				return fmt.Errorf("instruction %d: end label %d has no matching begin", pc, label.ArgContentInt64IfSurface)
+			}
+			open := stack[len(stack)-1]
+			if open.label != label.ArgContentInt64IfSurface {
+				return fmt.Errorf("instruction %d: end label %d does not match open block label %d", pc, label.ArgContentInt64IfSurface, open.label)
+			}
+			stack = stack[:len(stack)-1]
+		case OP_JMP:
+			label := instruction.ArgContent[0]
+			references = append(references, labelReference{
+				label: label.ArgContentInt64IfSurface, instructionAt: pc, pos: label.TokenPos,
+			})
+		case OP_IF:
+			label := instruction.ArgContent[1]
+			references = append(references, labelReference{
+				label: label.ArgContentInt64IfSurface, instructionAt: pc, pos: label.TokenPos,
+			})
+		}
+	}
+	if len(stack) != 0 {
+		open := stack[len(stack)-1]
+		return fmt.Errorf("begin label %d has no matching end at line %d, column %d", open.label, open.pos.Line, open.pos.Col)
+	}
+	for _, reference := range references {
+		definition, exists := labels[reference.label]
+		if !exists {
+			return fmt.Errorf("label %d at line %d, column %d is not defined", reference.label, reference.pos.Line, reference.pos.Col)
+		}
+		if definition > reference.instructionAt {
+			return fmt.Errorf("label %d at line %d, column %d is not registered yet", reference.label, reference.pos.Line, reference.pos.Col)
+		}
+	}
+	return nil
+}
+
+func validateInstructionShape(ins Code) error {
+	argType := func(index int, expected ...ArgT) bool {
+		for _, candidate := range expected {
+			if ins.ArgType[index].Type == candidate {
+				return true
+			}
+		}
+		return false
+	}
+	surface := func(index int, expected bool) bool {
+		return ins.IsArgSurface[index].IsSurface == expected
+	}
+	variable := func(index int) bool {
+		return !ins.IsArgSurface[index].IsSurface && ins.ArgContent[index].ArgContent != ""
+	}
+
+	switch ins.OpCode.Code {
+	case OP_INPUT:
+		return nil
+	case OP_OUTPUT:
+		for i := range ins.ArgType {
+			if !argType(i, PUB_I64, PUB_BYTES) || !variable(i) {
+				return fmt.Errorf("output requires a public variable at argument %d", i+1)
+			}
+		}
+	case OP_ALLOC:
+		if !argType(0, PUB_I64) || !variable(0) ||
+			!argType(1, PUB_I64) || !surface(1, true) ||
+			!argType(2, PUB_I64) || !surface(2, true) {
+			return fmt.Errorf("alloc arguments have invalid types or surface flags")
+		}
+	case OP_UPDATE:
+		if !argType(0, PUB_I64, PUB_BYTES, PRIV_I64, PRIV_BYTES, ISO_I64, ISO_BYTES) ||
+			!variable(0) || ins.ArgType[0].Type != ins.ArgType[1].Type {
+			return fmt.Errorf("update arguments have invalid types or surface flags")
+		}
+		if !ins.IsArgSurface[1].IsSurface && !variable(1) {
+			return fmt.Errorf("update source variable is empty")
+		}
+	case OP_DROP:
+		if !argType(0, PUB_I64, PUB_BYTES, PRIV_I64, PRIV_BYTES, ISO_I64, ISO_BYTES) || !variable(0) {
+			return fmt.Errorf("drop requires a variable")
+		}
+	case OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_EQ_INT, OP_LARGE_INT:
+		if !argType(0, PUB_I64) || !argType(1, PUB_I64) || !argType(2, PUB_I64) ||
+			!surface(2, false) || !variable(2) {
+			return fmt.Errorf("integer operation arguments have invalid types or result")
+		}
+		for i := 0; i < 2; i++ {
+			if !surface(i, true) && !variable(i) {
+				return fmt.Errorf("integer operand variable is empty at argument %d", i+1)
+			}
+		}
+	case OP_EQ_BYTES:
+		if !argType(0, PUB_BYTES) || !argType(1, PUB_BYTES) || !argType(2, PUB_I64) ||
+			!surface(2, false) || !variable(2) {
+			return fmt.Errorf("byte comparison arguments have invalid types or result")
+		}
+		for i := 0; i < 2; i++ {
+			if !surface(i, true) && !variable(i) {
+				return fmt.Errorf("byte operand variable is empty at argument %d", i+1)
+			}
+		}
+	case OP_IF:
+		if !argType(0, PUB_I64) || !argType(1, PUB_I64) || !surface(1, true) {
+			return fmt.Errorf("if arguments have invalid types or surface flags")
+		}
+		if !surface(0, true) && !variable(0) {
+			return fmt.Errorf("if condition variable is empty")
+		}
+		if surface(0, true) && ins.ArgContent[0].ArgContentInt64IfSurface != 0 &&
+			ins.ArgContent[0].ArgContentInt64IfSurface != 1 {
+			return fmt.Errorf("if literal condition must be 0 or 1")
+		}
+	case OP_JMP, OP_BEGIN, OP_END:
+		if !argType(0, PUB_I64) || !surface(0, true) {
+			return fmt.Errorf("label instruction requires a surface int64 label")
+		}
+	case OP_CALL_RS:
+		if !argType(0, PUB_BYTES) || !surface(0, true) {
+			return fmt.Errorf("call_rs requires a surface function name")
+		}
+		name := string(ins.ArgContent[0].ArgContentBytesIfSurface)
+		matches := callRSNamePattern.FindStringSubmatch(name)
+		if len(matches) != 2 {
+			return fmt.Errorf("call_rs function name %q is invalid", name)
+		}
+		index, err := strconv.Atoi(matches[1])
+		if err != nil || index > 127 {
+			return fmt.Errorf("call_rs index in %q must be between 0 and 127", name)
+		}
+		for i := 1; i < len(ins.ArgType); i++ {
+			if !argType(i, PUB_I64, PUB_BYTES, PRIV_I64, PRIV_BYTES) || !variable(i) {
+				return fmt.Errorf("call_rs input must be a public or private variable at argument %d", i+1)
+			}
+		}
+	}
+	return nil
 }
 
 // Run executes the VM instruction stream and records memory diffs when tracing is enabled.
