@@ -1,0 +1,37 @@
+@gcpunk ➜ /workspaces/PuPriVM (main) $ go test ./core/vm -run '^$' -bench 'Benchmark(ExecuteVM|ReplayVM)$' -benchmem
+goos: linux
+goarch: amd64
+pkg: axe-cr/core/vm
+cpu: AMD EPYC 7763 64-Core Processor                
+BenchmarkExecuteVM/multiply-2             368893              3223 ns/op              1612 ns/instr         3936 B/op            57 allocs/op
+BenchmarkExecuteVM/divide-2               374767              3213 ns/op              1607 ns/instr         3912 B/op            56 allocs/op
+BenchmarkExecuteVM/conditional-false-2            588896              2163 ns/op              1081 ns/instr    2976 B/op         50 allocs/op
+BenchmarkExecuteVM/add-2                          380570              3495 ns/op              1747 ns/instr    3936 B/op         57 allocs/op
+BenchmarkExecuteVM/integer-equality-2             348205              3009 ns/op              1505 ns/instr    3912 B/op         56 allocs/op
+BenchmarkExecuteVM/byte-equality-2                378650              3185 ns/op              1592 ns/instr    3936 B/op         57 allocs/op
+BenchmarkExecuteVM/alloc-2                        552573              2089 ns/op              2089 ns/instr    2904 B/op         40 allocs/op
+BenchmarkExecuteVM/update-2                       317553              3259 ns/op              1630 ns/instr    3936 B/op         57 allocs/op
+BenchmarkExecuteVM/drop-2                         389113              3167 ns/op              1583 ns/instr    3912 B/op         56 allocs/op
+BenchmarkExecuteVM/block-2                        490688              2486 ns/op              1243 ns/instr    3232 B/op         52 allocs/op
+BenchmarkExecuteVM/jump-2                         418063              2732 ns/op              1366 ns/instr    3648 B/op         54 allocs/op
+BenchmarkExecuteVM/integer-greater-than-2         369795              3330 ns/op              1665 ns/instr    3912 B/op         56 allocs/op
+BenchmarkExecuteVM/output-2                       258705              5398 ns/op              1799 ns/instr    5256 B/op         77 allocs/op
+BenchmarkExecuteVM/input-2                        297188              3684 ns/op              3684 ns/instr    4384 B/op         52 allocs/op
+BenchmarkExecuteVM/subtract-2                     344490              3378 ns/op              1689 ns/instr    3936 B/op         57 allocs/op
+BenchmarkReplayVM/output-2                        807357              1295 ns/op               431.7 ns/instr          1640 B/op         22 allocs/op
+BenchmarkReplayVM/conditional-false-2            1716890               595.5 ns/op             297.8 ns/instr           976 B/op         18 allocs/op
+BenchmarkReplayVM/jump-2                         1743625               738.3 ns/op             369.2 ns/instr          1184 B/op         19 allocs/op
+BenchmarkReplayVM/multiply-2                     1000000              1008 ns/op               504.2 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/byte-equality-2                 998535              1129 ns/op               564.7 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/input-2                        1369447               908.5 ns/op             908.5 ns/instr          1696 B/op         21 allocs/op
+BenchmarkReplayVM/alloc-2                        1304638               963.5 ns/op             963.5 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/integer-greater-than-2         1318252               842.5 ns/op             421.3 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/update-2                       1495494               856.0 ns/op             428.0 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/drop-2                          988344              1162 ns/op               581.2 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/subtract-2                     1180846               892.7 ns/op             446.4 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/divide-2                       1462090               907.7 ns/op             453.9 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/integer-equality-2             1277619               893.5 ns/op             446.7 ns/instr          1408 B/op         20 allocs/op
+BenchmarkReplayVM/block-2                        1737028               685.0 ns/op             342.5 ns/instr          1184 B/op         19 allocs/op
+BenchmarkReplayVM/add-2                          1231340               919.1 ns/op             459.5 ns/instr          1408 B/op         20 allocs/op
+PASS
+ok      axe-cr/core/vm  46.252s

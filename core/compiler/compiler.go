@@ -143,55 +143,6 @@ func (c *compiler) compileLine(tokens []token) (vm.Code, bool, error) {
 	}
 }
 
-func (c *compiler) compileAlloc(tokens []token) (vm.Code, bool, error) {
-	if err := requireArity(tokens, 3, 4); err != nil {
-		return vm.Code{}, false, err
-	}
-	name := tokens[1]
-	if err := requireIdentifier(name); err != nil {
-		return vm.Code{}, false, err
-	}
-	if _, exists := c.variables[name.text]; exists {
-		return vm.Code{}, false, compileError(name, "variable %q is already allocated", name.text)
-	}
-	if strings.HasPrefix(name.text, "__internal_") {
-		return vm.Code{}, false, compileError(name, "variable names with the __internal_ prefix are reserved")
-	}
-	memType, ok := memoryTypes[tokens[2].text]
-	if !ok {
-		return vm.Code{}, false, compileError(tokens[2], "unknown memory type %q", tokens[2].text)
-	}
-	if memType.heap && len(tokens) != 4 {
-		return vm.Code{}, false, compileError(tokens[2], "heap allocation requires a size")
-	}
-	if !memType.heap && len(tokens) != 3 {
-		return vm.Code{}, false, compileError(tokens[3], "stack allocation does not take a size")
-	}
-
-	size := int64(0)
-	if memType.heap {
-		var err error
-		size, err = parseInteger(tokens[3])
-		if err != nil {
-			return vm.Code{}, false, err
-		}
-		if size < 0 {
-			return vm.Code{}, false, compileError(tokens[3], "heap allocation size cannot be negative")
-		}
-		if size > int64(^uint(0)>>1) {
-			return vm.Code{}, false, compileError(tokens[3], "heap allocation size is out of range")
-		}
-	}
-
-	instruction := vm.Code{OpCode: vm.OpWrap{Code: vm.OP_ALLOC, TokenPos: tokens[0].pos}}
-	appendOperand(&instruction, vm.PUB_I64, false, vm.ArgContWrap{ArgContent: name.text}, name.pos)
-	appendOperand(&instruction, vm.PUB_I64, true, vm.ArgContWrap{ArgContentInt64IfSurface: int64(memType.memType)}, tokens[2].pos)
-	appendOperand(&instruction, vm.PUB_I64, true, vm.ArgContWrap{ArgContentInt64IfSurface: size}, sizePosition(tokens, memType.heap))
-
-	c.variables[name.text] = variable{argType: memType.argType, memType: memType.memType, runtimeName: name.text}
-	return instruction, false, nil
-}
-
 func (c *compiler) compileInput(tokens []token) (vm.Code, bool, error) {
 	if err := requireArity(tokens, 4, 4); err != nil {
 		return vm.Code{}, false, err
@@ -247,6 +198,55 @@ func (c *compiler) compileInput(tokens []token) (vm.Code, bool, error) {
 		runtimeName: slot,
 	}
 	return vm.Code{OpCode: vm.OpWrap{Code: vm.OP_INPUT, TokenPos: tokens[0].pos}}, false, nil
+}
+
+func (c *compiler) compileAlloc(tokens []token) (vm.Code, bool, error) {
+	if err := requireArity(tokens, 3, 4); err != nil {
+		return vm.Code{}, false, err
+	}
+	name := tokens[1]
+	if err := requireIdentifier(name); err != nil {
+		return vm.Code{}, false, err
+	}
+	if _, exists := c.variables[name.text]; exists {
+		return vm.Code{}, false, compileError(name, "variable %q is already allocated", name.text)
+	}
+	if strings.HasPrefix(name.text, "__internal_") {
+		return vm.Code{}, false, compileError(name, "variable names with the __internal_ prefix are reserved")
+	}
+	memType, ok := memoryTypes[tokens[2].text]
+	if !ok {
+		return vm.Code{}, false, compileError(tokens[2], "unknown memory type %q", tokens[2].text)
+	}
+	if memType.heap && len(tokens) != 4 {
+		return vm.Code{}, false, compileError(tokens[2], "heap allocation requires a size")
+	}
+	if !memType.heap && len(tokens) != 3 {
+		return vm.Code{}, false, compileError(tokens[3], "stack allocation does not take a size")
+	}
+
+	size := int64(0)
+	if memType.heap {
+		var err error
+		size, err = parseInteger(tokens[3])
+		if err != nil {
+			return vm.Code{}, false, err
+		}
+		if size < 0 {
+			return vm.Code{}, false, compileError(tokens[3], "heap allocation size cannot be negative")
+		}
+		if size > int64(^uint(0)>>1) {
+			return vm.Code{}, false, compileError(tokens[3], "heap allocation size is out of range")
+		}
+	}
+
+	instruction := vm.Code{OpCode: vm.OpWrap{Code: vm.OP_ALLOC, TokenPos: tokens[0].pos}}
+	appendOperand(&instruction, vm.PUB_I64, false, vm.ArgContWrap{ArgContent: name.text}, name.pos)
+	appendOperand(&instruction, vm.PUB_I64, true, vm.ArgContWrap{ArgContentInt64IfSurface: int64(memType.memType)}, tokens[2].pos)
+	appendOperand(&instruction, vm.PUB_I64, true, vm.ArgContWrap{ArgContentInt64IfSurface: size}, sizePosition(tokens, memType.heap))
+
+	c.variables[name.text] = variable{argType: memType.argType, memType: memType.memType, runtimeName: name.text}
+	return instruction, false, nil
 }
 
 func sizePosition(tokens []token, hasSize bool) vm.TokPos {
@@ -564,7 +564,7 @@ func requireIdentifier(input token) error {
 }
 
 func parseInteger(input token) (int64, error) {
-	if input.quoted {
+	if input.quoted || !looksLikeInteger(input.text) {
 		return 0, compileError(input, "expected an integer")
 	}
 	value, err := strconv.ParseInt(input.text, 10, 64)
@@ -674,17 +674,21 @@ func validateControlFlow(code []vm.Code) error {
 func tokenize(line string, lineNumber int64) ([]token, error) {
 	var tokens []token
 	for index := 0; index < len(line); {
+		// This avoids splitting Chinese characters into multiple bytes for processing.
 		r, size := utf8.DecodeRuneInString(line[index:])
 		if unicode.IsSpace(r) {
 			index += size
 			continue
 		}
-		if r == '#' {
+
+		// comments are only allowed at the beginning of a line, and they consume the entire line.
+		if r == '#' && index == 0 {
 			break
 		}
 
 		start := index
 		if r == '"' {
+			// String literals may contain escaped quotes and are consumed as one token.
 			index += size
 			escaped := false
 			closed := false

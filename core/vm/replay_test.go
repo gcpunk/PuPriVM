@@ -14,8 +14,7 @@ func executeAndReplay(t *testing.T, code []Code, input PublicInput) (*VM, *VM) {
 	}
 
 	replay := NewReplayVM(code, false, true, nil, input, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() error = %v", err)
 	}
 	return executor, replay
@@ -157,8 +156,7 @@ func TestReplayFalseBranchAndBlockRecord(t *testing.T) {
 	executor.Traces[2] = trace
 
 	replay = NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	err, _ := replay.Replay()
+	err, _ := replay.Replay(executor.Traces)
 	var mismatch *ErrBlockRecordMismatched
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("Replay() error = %v, want ErrBlockRecordMismatched", err)
@@ -170,7 +168,7 @@ func TestReplayRejectsMissingAndIncompleteTraces(t *testing.T) {
 
 	t.Run("missing step", func(t *testing.T) {
 		replay := NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
-		err, _ := replay.Replay()
+		err, _ := replay.Replay(nil)
 		if err == nil {
 			t.Fatal("Replay() error = nil, want missing trace error")
 		}
@@ -179,7 +177,7 @@ func TestReplayRejectsMissingAndIncompleteTraces(t *testing.T) {
 	t.Run("incomplete initial step", func(t *testing.T) {
 		replay := NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
 		replay.Traces[0] = TraceStep{}
-		err, _ := replay.Replay()
+		err, _ := replay.Replay(replay.Traces)
 		if err == nil {
 			t.Fatal("Replay() error = nil, want incomplete initial trace error")
 		}
@@ -193,7 +191,7 @@ func TestReplayRejectsMissingAndIncompleteTraces(t *testing.T) {
 			Iso:  new(CounterMemoryDiff),
 		}
 		replay.Traces[1] = TraceStep{Pub: new(PubMemoryDiff), Iso: new(CounterMemoryDiff)}
-		err, _ := replay.Replay()
+		err, _ := replay.Replay(replay.Traces)
 		if err == nil {
 			t.Fatal("Replay() error = nil, want incomplete instruction trace error")
 		}
@@ -233,8 +231,7 @@ func TestReplayRejectsTamperedArithmeticResult(t *testing.T) {
 	executor.Traces[2] = trace
 
 	replay := NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	err, _ := replay.Replay()
+	err, _ := replay.Replay(executor.Traces)
 	var arithmeticErr *ErrArithmetic
 	if !errors.As(err, &arithmeticErr) {
 		t.Fatalf("Replay() error = %v, want ErrArithmetic", err)
@@ -309,8 +306,7 @@ func TestReplayRejectsTamperedComparisonResults(t *testing.T) {
 			executor.Traces[2] = trace
 
 			replay := NewReplayVM(code, false, true, nil, PublicInput{}, PrivateInput{}, nil)
-			replay.Traces = executor.Traces
-			err, _ := replay.Replay()
+			err, _ := replay.Replay(executor.Traces)
 			var arithmeticErr *ErrArithmetic
 			if !errors.As(err, &arithmeticErr) {
 				t.Fatalf("Replay() error = %v, want ErrArithmetic", err)
@@ -321,7 +317,7 @@ func TestReplayRejectsTamperedComparisonResults(t *testing.T) {
 
 func TestReplayWithoutTraceModeIsNoop(t *testing.T) {
 	replay := NewReplayVM(nil, false, false, nil, PublicInput{}, PrivateInput{}, nil)
-	if err, positions := replay.Replay(); err != nil || len(positions) != 0 {
+	if err, positions := replay.Replay(nil); err != nil || len(positions) != 0 {
 		t.Fatalf("Replay() = (%v, %v), want (nil, empty positions)", err, positions)
 	}
 }

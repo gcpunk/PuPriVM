@@ -226,8 +226,7 @@ func Verify(programPath, workDir string) error {
 	compileDir := filepath.Dir(resolvedProgramPath)
 	env := vm.NewEnvironment(bundle.Functions, compileDir, workDir, "")
 	machine := vm.NewReplayVM(bundle.Code, false, true, env, vm.PublicInput{}, vm.PrivateInput{}, nil)
-	machine.Traces = traces
-	if err, positions := machine.Replay(); err != nil {
+	if err, positions := machine.Replay(traces); err != nil {
 		return locatedError("verify VM trace and SP1 proofs", err, positions)
 	}
 	return nil

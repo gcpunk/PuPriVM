@@ -56,8 +56,8 @@ func TestReplayReconstructsAllocatedMemoryAndInputs(t *testing.T) {
 	}
 
 	replay := NewReplayVM(codes, false, true, nil, PublicInput{Int64: []int64{40}}, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() error = %v", err)
 	}
 }
@@ -79,8 +79,7 @@ func TestReplayAcceptsMatchingByteOutputAndRejectsMismatch(t *testing.T) {
 	}
 
 	replay := NewReplayVM(codes, false, true, nil, input, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() matching output error = %v", err)
 	}
 
@@ -92,8 +91,7 @@ func TestReplayAcceptsMatchingByteOutputAndRejectsMismatch(t *testing.T) {
 	executor.Traces[1] = trace
 
 	replay = NewReplayVM(codes, false, true, nil, input, PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	err, _ := replay.Replay()
+	err, _ := replay.Replay(executor.Traces)
 	if err == nil {
 		t.Fatal("Replay() accepted a mismatched byte output")
 	}

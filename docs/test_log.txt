@@ -1,0 +1,256 @@
+@gcpunk ➜ /workspaces/PuPriVM (main) $ go test -v -cover -count=1 -race ./...  
+=== RUN   TestRunCLIReportsUnsupportedWorkflowsAsJSON
+=== RUN   TestRunCLIReportsUnsupportedWorkflowsAsJSON/unsupported_function_language
+=== RUN   TestRunCLIReportsUnsupportedWorkflowsAsJSON/unsupported_verification_target
+--- PASS: TestRunCLIReportsUnsupportedWorkflowsAsJSON (0.00s)
+    --- PASS: TestRunCLIReportsUnsupportedWorkflowsAsJSON/unsupported_function_language (0.00s)
+    --- PASS: TestRunCLIReportsUnsupportedWorkflowsAsJSON/unsupported_verification_target (0.00s)
+=== RUN   TestCompileKeepsSubprocessOutputOutOfJSON
+--- PASS: TestCompileKeepsSubprocessOutputOutOfJSON (0.00s)
+=== RUN   TestVMProjectCLICompilesExecutesAndVerifiesTrace
+--- PASS: TestVMProjectCLICompilesExecutesAndVerifiesTrace (0.01s)
+PASS
+coverage: 58.6% of statements
+ok      axe-cr/cmd      1.040s  coverage: 58.6% of statements
+        axe-cr/core/bridge              coverage: 0.0% of statements
+        axe-cr/core/compile             coverage: 0.0% of statements
+=== RUN   TestCompileAndReplayIntegerProgram
+--- PASS: TestCompileAndReplayIntegerProgram (0.00s)
+=== RUN   TestCompileByteLiteralsAndVariableUpdates
+--- PASS: TestCompileByteLiteralsAndVariableUpdates (0.00s)
+=== RUN   TestCompileTypedInputsAndReplayMixedInputTypes
+--- PASS: TestCompileTypedInputsAndReplayMixedInputTypes (0.00s)
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/unknown_instruction
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/undeclared_variable
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/type_mismatch
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/bad_instruction_arity
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/unterminated_string
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/negative_heap_size
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/negative_input_index
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/unknown_input_type
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/duplicate_input_slot
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/output_is_not_final
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/invalid_call_index
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/duplicate_variable
+=== RUN   TestCompileRejectsInvalidProgramsWithSourcePosition/private_output
+--- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/unknown_instruction (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/undeclared_variable (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/type_mismatch (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/bad_instruction_arity (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/unterminated_string (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/negative_heap_size (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/negative_input_index (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/unknown_input_type (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/duplicate_input_slot (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/output_is_not_final (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/invalid_call_index (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/duplicate_variable (0.00s)
+    --- PASS: TestCompileRejectsInvalidProgramsWithSourcePosition/private_output (0.00s)
+=== RUN   TestCompileEmitsSourcePositionsAndRSCall
+--- PASS: TestCompileEmitsSourcePositionsAndRSCall (0.00s)
+=== RUN   TestCompileSupportsAllTypedMemoryModes
+=== RUN   TestCompileSupportsAllTypedMemoryModes/public_int64
+=== RUN   TestCompileSupportsAllTypedMemoryModes/public_bytes
+=== RUN   TestCompileSupportsAllTypedMemoryModes/private_int64
+=== RUN   TestCompileSupportsAllTypedMemoryModes/private_bytes
+=== RUN   TestCompileSupportsAllTypedMemoryModes/isolated_int64
+=== RUN   TestCompileSupportsAllTypedMemoryModes/isolated_bytes
+--- PASS: TestCompileSupportsAllTypedMemoryModes (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/public_int64 (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/public_bytes (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/private_int64 (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/private_bytes (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/isolated_int64 (0.00s)
+    --- PASS: TestCompileSupportsAllTypedMemoryModes/isolated_bytes (0.00s)
+=== RUN   TestCompileTypesPublicAndPrivateInputs
+--- PASS: TestCompileTypesPublicAndPrivateInputs (0.00s)
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/private_update
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_update
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/private_arithmetic
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_byte_comparison
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_input
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/literal_division_by_zero
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/invalid_literal_condition
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/unmatched_end
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/unmatched_begin
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/begin_as_first_instruction
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/undefined_jump_target
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/jump_before_label_registration
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/duplicate_block_label
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/mismatched_block_labels
+=== RUN   TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/nested_blocks
+--- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/private_update (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_update (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/private_arithmetic (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_byte_comparison (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/isolated_input (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/literal_division_by_zero (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/invalid_literal_condition (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/unmatched_end (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/unmatched_begin (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/begin_as_first_instruction (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/undefined_jump_target (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/jump_before_label_registration (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/duplicate_block_label (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/mismatched_block_labels (0.00s)
+    --- PASS: TestCompileRejectsUnsupportedMemoryOperationsAndControlFlow/nested_blocks (0.00s)
+=== RUN   TestCompileRejectsOutOfRangeIntegerLiteral
+--- PASS: TestCompileRejectsOutOfRangeIntegerLiteral (0.00s)
+PASS
+coverage: 81.0% of statements
+ok      axe-cr/core/compiler    1.027s  coverage: 81.0% of statements
+        axe-cr/core/config              coverage: 0.0% of statements
+        axe-cr/core/execute             coverage: 0.0% of statements
+=== RUN   TestCompileBuildsVMAndEverySP1Function
+--- PASS: TestCompileBuildsVMAndEverySP1Function (0.01s)
+=== RUN   TestSP1CallExampleIsConsistent
+--- PASS: TestSP1CallExampleIsConsistent (0.00s)
+=== RUN   TestExecuteRedactsPrivateValuesAndTraceStillReplays
+--- PASS: TestExecuteRedactsPrivateValuesAndTraceStillReplays (0.01s)
+=== RUN   TestLoadRejectsMalformedBytecode
+=== RUN   TestLoadRejectsMalformedBytecode/short_arithmetic_instruction
+=== RUN   TestLoadRejectsMalformedBytecode/invalid_output_type
+--- PASS: TestLoadRejectsMalformedBytecode (0.00s)
+    --- PASS: TestLoadRejectsMalformedBytecode/short_arithmetic_instruction (0.00s)
+    --- PASS: TestLoadRejectsMalformedBytecode/invalid_output_type (0.00s)
+=== RUN   TestVerifyReplaysVMAndVerifiesReachedSP1Calls
+--- PASS: TestVerifyReplaysVMAndVerifiesReachedSP1Calls (0.01s)
+=== RUN   TestVerifyRejectsTamperedVMTrace
+--- PASS: TestVerifyRejectsTamperedVMTrace (0.00s)
+PASS
+coverage: 70.6% of statements
+ok      axe-cr/core/project     1.075s  coverage: 70.6% of statements
+        axe-cr/core/rustcli             coverage: 0.0% of statements
+=== RUN   TestSerializeInputArgsSortsIndexesAndIncludesIndexZero
+--- PASS: TestSerializeInputArgsSortsIndexesAndIncludesIndexZero (0.00s)
+=== RUN   TestSerializeInputArgsRejectsInvalidIndexes
+=== RUN   TestSerializeInputArgsRejectsInvalidIndexes/negative_integer_index
+=== RUN   TestSerializeInputArgsRejectsInvalidIndexes/negative_bytes_index
+=== RUN   TestSerializeInputArgsRejectsInvalidIndexes/conflicting_index
+--- PASS: TestSerializeInputArgsRejectsInvalidIndexes (0.00s)
+    --- PASS: TestSerializeInputArgsRejectsInvalidIndexes/negative_integer_index (0.00s)
+    --- PASS: TestSerializeInputArgsRejectsInvalidIndexes/negative_bytes_index (0.00s)
+    --- PASS: TestSerializeInputArgsRejectsInvalidIndexes/conflicting_index (0.00s)
+=== RUN   TestSerializeSP1outputRejectsDeclaredLengthBeyondAvailableInput
+--- PASS: TestSerializeSP1outputRejectsDeclaredLengthBeyondAvailableInput (0.00s)
+PASS
+coverage: 21.1% of statements
+ok      axe-cr/core/utils       1.023s  coverage: 21.1% of statements
+        axe-cr/core/verify              coverage: 0.0% of statements
+=== RUN   TestReplayReconstructsAllocatedMemoryAndInputs
+--- PASS: TestReplayReconstructsAllocatedMemoryAndInputs (0.00s)
+=== RUN   TestReplayAcceptsMatchingByteOutputAndRejectsMismatch
+--- PASS: TestReplayAcceptsMatchingByteOutputAndRejectsMismatch (0.00s)
+=== RUN   TestMemoryAllocationsAreIndependentAcrossConcurrentVMs
+--- PASS: TestMemoryAllocationsAreIndependentAcrossConcurrentVMs (0.00s)
+=== RUN   TestValidateInstructionRejectsWrappedAllocationType
+--- PASS: TestValidateInstructionRejectsWrappedAllocationType (0.00s)
+=== RUN   TestEnvironmentLoadsFunctionMetadataAndRejectsMissingResults
+--- PASS: TestEnvironmentLoadsFunctionMetadataAndRejectsMissingResults (0.00s)
+=== RUN   TestReplayArithmeticOperations
+=== RUN   TestReplayArithmeticOperations/add
+=== RUN   TestReplayArithmeticOperations/subtract
+=== RUN   TestReplayArithmeticOperations/multiply
+=== RUN   TestReplayArithmeticOperations/divide
+=== RUN   TestReplayArithmeticOperations/equal_integers
+=== RUN   TestReplayArithmeticOperations/different_integers
+=== RUN   TestReplayArithmeticOperations/greater_integer
+=== RUN   TestReplayArithmeticOperations/not_greater_integer
+--- PASS: TestReplayArithmeticOperations (0.00s)
+    --- PASS: TestReplayArithmeticOperations/add (0.00s)
+    --- PASS: TestReplayArithmeticOperations/subtract (0.00s)
+    --- PASS: TestReplayArithmeticOperations/multiply (0.00s)
+    --- PASS: TestReplayArithmeticOperations/divide (0.00s)
+    --- PASS: TestReplayArithmeticOperations/equal_integers (0.00s)
+    --- PASS: TestReplayArithmeticOperations/different_integers (0.00s)
+    --- PASS: TestReplayArithmeticOperations/greater_integer (0.00s)
+    --- PASS: TestReplayArithmeticOperations/not_greater_integer (0.00s)
+=== RUN   TestReplayByteEquality
+=== RUN   TestReplayByteEquality/equal
+=== RUN   TestReplayByteEquality/different
+--- PASS: TestReplayByteEquality (0.00s)
+    --- PASS: TestReplayByteEquality/equal (0.00s)
+    --- PASS: TestReplayByteEquality/different (0.00s)
+=== RUN   TestReplayFalseBranchAndBlockRecord
+--- PASS: TestReplayFalseBranchAndBlockRecord (0.00s)
+=== RUN   TestReplayRejectsMissingAndIncompleteTraces
+=== RUN   TestReplayRejectsMissingAndIncompleteTraces/missing_step
+=== RUN   TestReplayRejectsMissingAndIncompleteTraces/incomplete_initial_step
+=== RUN   TestReplayRejectsMissingAndIncompleteTraces/incomplete_instruction_step
+--- PASS: TestReplayRejectsMissingAndIncompleteTraces (0.00s)
+    --- PASS: TestReplayRejectsMissingAndIncompleteTraces/missing_step (0.00s)
+    --- PASS: TestReplayRejectsMissingAndIncompleteTraces/incomplete_initial_step (0.00s)
+    --- PASS: TestReplayRejectsMissingAndIncompleteTraces/incomplete_instruction_step (0.00s)
+=== RUN   TestReplayRejectsTamperedArithmeticResult
+--- PASS: TestReplayRejectsTamperedArithmeticResult (0.00s)
+=== RUN   TestReplayRejectsTamperedComparisonResults
+=== RUN   TestReplayRejectsTamperedComparisonResults/integer_equality
+=== RUN   TestReplayRejectsTamperedComparisonResults/byte_equality
+=== RUN   TestReplayRejectsTamperedComparisonResults/integer_greater-than
+--- PASS: TestReplayRejectsTamperedComparisonResults (0.00s)
+    --- PASS: TestReplayRejectsTamperedComparisonResults/integer_equality (0.00s)
+    --- PASS: TestReplayRejectsTamperedComparisonResults/byte_equality (0.00s)
+    --- PASS: TestReplayRejectsTamperedComparisonResults/integer_greater-than (0.00s)
+=== RUN   TestReplayWithoutTraceModeIsNoop
+--- PASS: TestReplayWithoutTraceModeIsNoop (0.00s)
+=== RUN   TestALLOC
+=== RUN   TestALLOC/public_int64_allocates_stack
+=== RUN   TestALLOC/public_bytes_allocates_heap
+--- PASS: TestALLOC (0.00s)
+    --- PASS: TestALLOC/public_int64_allocates_stack (0.00s)
+    --- PASS: TestALLOC/public_bytes_allocates_heap (0.00s)
+=== RUN   TestUPDATE
+=== RUN   TestUPDATE/UpdateBySurfaceValue
+=== RUN   TestUPDATE/UpdateBySurfaceValue/public_int64_updates_to_new_int64
+=== RUN   TestUPDATE/UpdateBySurfaceValue/public_bytes_updates_to_new_bytes
+=== RUN   TestUPDATE/UpdateBySurfaceValue/private_int64_updates_to_new_int64,_should_be_failed
+=== RUN   TestUPDATE/UpdateBySurfaceValue/private_bytes_updates_to_new_bytes,_should_be_failed
+=== RUN   TestUPDATE/UpdateBySurfaceValue/isolated_int64_updates_to_new_int64,_should_be_failed
+=== RUN   TestUPDATE/UpdateBySurfaceValue/isolated_bytes_updates_to_new_bytes,_should_be_failed
+=== RUN   TestUPDATE/UpdateByVar
+=== RUN   TestUPDATE/UpdateByVar/public_int64_updates_by_int64_var
+=== RUN   TestUPDATE/UpdateByVar/public_bytes_updates_by_bytes_var
+--- PASS: TestUPDATE (0.00s)
+    --- PASS: TestUPDATE/UpdateBySurfaceValue (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/public_int64_updates_to_new_int64 (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/public_bytes_updates_to_new_bytes (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/private_int64_updates_to_new_int64,_should_be_failed (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/private_bytes_updates_to_new_bytes,_should_be_failed (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/isolated_int64_updates_to_new_int64,_should_be_failed (0.00s)
+        --- PASS: TestUPDATE/UpdateBySurfaceValue/isolated_bytes_updates_to_new_bytes,_should_be_failed (0.00s)
+    --- PASS: TestUPDATE/UpdateByVar (0.00s)
+        --- PASS: TestUPDATE/UpdateByVar/public_int64_updates_by_int64_var (0.00s)
+        --- PASS: TestUPDATE/UpdateByVar/public_bytes_updates_by_bytes_var (0.00s)
+=== RUN   TestDROP
+--- PASS: TestDROP (0.00s)
+=== RUN   TestADD
+--- PASS: TestADD (0.00s)
+=== RUN   TestMIN
+--- PASS: TestMIN (0.00s)
+=== RUN   TestMUL
+--- PASS: TestMUL (0.00s)
+=== RUN   TestDIV
+--- PASS: TestDIV (0.00s)
+=== RUN   TestEQBYTES
+=== RUN   TestEQBYTES/equal
+=== RUN   TestEQBYTES/different
+--- PASS: TestEQBYTES (0.00s)
+    --- PASS: TestEQBYTES/equal (0.00s)
+    --- PASS: TestEQBYTES/different (0.00s)
+=== RUN   TestEQINTS
+--- PASS: TestEQINTS (0.00s)
+=== RUN   TestLARGEINT
+--- PASS: TestLARGEINT (0.00s)
+=== RUN   TestJMP
+--- PASS: TestJMP (0.00s)
+=== RUN   TestIF
+--- PASS: TestIF (0.00s)
+=== RUN   TestBEGIN
+--- PASS: TestBEGIN (0.00s)
+PASS
+coverage: 55.6% of statements
+ok      axe-cr/core/vm  1.034s  coverage: 55.6% of statements

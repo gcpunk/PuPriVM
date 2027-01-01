@@ -40,7 +40,9 @@ func NewReplayVM(
 }
 
 // Replay 回放 VM 执行轨迹, 需要一个新 VM 实例和一个新内存状态, 返回不一致错误类型和错误位置
-func (vm *VM) Replay() (error, []TokPos) {
+func (vm *VM) Replay(trace map[int64]TraceStep) (error, []TokPos) {
+	vm.Traces = trace
+	
 	if !vm.TraceMode {
 		return nil, []TokPos{}
 	}

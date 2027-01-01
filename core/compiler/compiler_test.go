@@ -26,8 +26,7 @@ output result
 		t.Fatalf("Run() error = %v", err)
 	}
 	replay := vm.NewReplayVM(code, false, true, nil, vm.PublicInput{}, vm.PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() error = %v", err)
 	}
 	resultPtr := replay.Vars["result"]
@@ -56,8 +55,7 @@ output same left
 	}
 
 	replay := vm.NewReplayVM(code, false, true, nil, vm.PublicInput{}, vm.PrivateInput{}, nil)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() error = %v", err)
 	}
 	resultPtr := replay.Vars["same"]
@@ -106,8 +104,7 @@ output total matches
 		vm.PrivateInput{},
 		nil,
 	)
-	replay.Traces = executor.Traces
-	if err, _ := replay.Replay(); err != nil {
+	if err, _ := replay.Replay(executor.Traces); err != nil {
 		t.Fatalf("Replay() error = %v", err)
 	}
 	totalPtr := replay.Vars["total"]
